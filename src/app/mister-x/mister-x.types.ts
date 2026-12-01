@@ -76,11 +76,12 @@ export interface GameSettings {
   centerLat: number;
   centerLng: number;
   radiusMeters: number;
-  pingIntervalSeconds: number; // e.g. 180 (3 min)
+  pingIntervalSeconds: number; // e.g. 600 (10 min)
   catchRadiusMeters: number; // e.g. 10m
   misterXPlayerId?: string; // empty means random
   gameDurationMinutes: number; // 0 = unlimited until caught
   jokersEnabled?: boolean; // default true
+  isTestLobby?: boolean; // true only when created as Test-Lobby (enables GPS simulator)
 }
 
 export interface PingRecord {

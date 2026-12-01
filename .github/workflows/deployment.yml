@@ -22,6 +22,10 @@ jobs:
       - name: Install dependencies
         run: npm ci || npm install
 
+      # stamps live build number, commit SHA, and timestamp into build-info.ts
+      - name: Stamp Build Info
+        run: node scripts/stamp-build.js
+
       # builds the angular app (prod version) and generates 404.html for GitHub Pages subpage routing
       - name: Build
         run: |

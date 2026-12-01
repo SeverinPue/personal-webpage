@@ -48,13 +48,25 @@
 
       <!-- Action buttons -->
       <div class="action-grid">
-        <button class="mx-btn btn-primary btn-full" (click)="createLobby()" [disabled]="!playerName.trim() || connecting">
+        <button class="mx-btn btn-primary btn-full" (click)="createLobby(false)" [disabled]="!playerName.trim() || connecting">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="10" />
             <line x1="12" y1="8" x2="12" y2="16" />
             <line x1="8" y1="12" x2="16" y2="12" />
           </svg>
-          <span>{{ connecting && isHost ? 'Verbinde...' : 'Neue Lobby erstellen' }}</span>
+          <span>{{ connecting && isHost && !settings.isTestLobby ? 'Verbinde...' : 'Neue Lobby erstellen' }}</span>
+        </button>
+
+        <button class="mx-btn btn-test-lobby btn-full" (click)="createLobby(true)" [disabled]="!playerName.trim() || connecting">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="5 9 2 12 5 15" />
+            <polyline points="9 5 12 2 15 5" />
+            <polyline points="15 19 12 22 9 19" />
+            <polyline points="19 9 22 12 19 15" />
+            <line x1="2" y1="12" x2="22" y2="12" />
+            <line x1="12" y1="2" x2="12" y2="22" />
+          </svg>
+          <span>{{ connecting && isHost && settings.isTestLobby ? 'Verbinde...' : 'Test-Lobby erstellen (mit GPS-Simulator)' }}</span>
         </button>
 
         <div class="join-divider">
@@ -138,6 +150,10 @@
           <span>Zurück zur Startseite</span>
         </a>
       </div>
+
+      <div class="mx-build-footer" [title]="buildInfo.displayFull">
+        {{ buildInfo.displayFull }}
+      </div>
     </div>
   </div>
 
@@ -160,6 +176,8 @@
           <span class="code-label">LOBBY</span>
           <strong class="code-value">{{ roomCode }}</strong>
         </div>
+        <span class="lobby-test-pill" *ngIf="settings.isTestLobby">TEST-LOBBY</span>
+        <span class="lobby-build-pill" [title]="buildInfo.displayFull">{{ buildInfo.displayShort }}</span>
       </div>
 
       <div class="header-actions">
@@ -307,10 +325,12 @@
                 <strong>{{ settings.pingIntervalSeconds / 60 }} Min.</strong>
               </div>
               <div class="preset-buttons">
-                <button [class.active]="settings.pingIntervalSeconds === 60" (click)="updatePingInterval(60)">1 Min</button>
-                <button [class.active]="settings.pingIntervalSeconds === 120" (click)="updatePingInterval(120)">2 Min</button>
-                <button [class.active]="settings.pingIntervalSeconds === 180" (click)="updatePingInterval(180)">3 Min</button>
+                <button *ngIf="settings.isTestLobby" [class.active]="settings.pingIntervalSeconds === 60" (click)="updatePingInterval(60)">1 Min</button>
                 <button [class.active]="settings.pingIntervalSeconds === 300" (click)="updatePingInterval(300)">5 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 600" (click)="updatePingInterval(600)">10 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 900" (click)="updatePingInterval(900)">15 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 1200" (click)="updatePingInterval(1200)">20 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 1800" (click)="updatePingInterval(1800)">30 Min</button>
               </div>
             </div>
 
@@ -445,8 +465,13 @@
           </svg>
         </div>
         <div class="role-texts">
-          <strong class="role-title">{{ myRole === 'MISTER_X' ? 'MISTER X' : 'DETEKTIV' }}</strong>
-          <span class="role-sub">{{ myRole === 'MISTER_X' ? 'Tarnmodus' : 'Verfolgung' }}</span>
+          <strong class="role-title">
+            {{ myRole === 'MISTER_X' ? 'MISTER X' : 'DETEKTIV' }}
+            <span class="hud-test-pill" *ngIf="settings.isTestLobby">TEST</span>
+          </strong>
+          <span class="role-sub" [title]="buildInfo.displayFull">
+            {{ myRole === 'MISTER_X' ? 'Tarnmodus' : 'Verfolgung' }} &middot; {{ buildInfo.buildNumber !== 'local' ? buildInfo.buildNumber : buildInfo.commit }}
+          </span>
         </div>
       </div>
 
@@ -1084,7 +1109,7 @@
             <span>Taktik{{ tacticalAnnotations.length > 0 ? ' (' + tacticalAnnotations.length + ')' : '' }}</span>
           </button>
 
-          <button class="sim-btn" [class.active]="simulationMode" (click)="toggleSimulationMode()">
+          <button class="sim-btn" *ngIf="settings.isTestLobby" [class.active]="simulationMode" (click)="toggleSimulationMode()">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="5 9 2 12 5 15" />
               <polyline points="9 5 12 2 15 5" />
@@ -1096,7 +1121,7 @@
             <span>Test-Modus</span>
           </button>
 
-          <button class="sim-btn" *ngIf="isHost" (click)="triggerMisterXPing()">
+          <button class="sim-btn" *ngIf="isHost && settings.isTestLobby" (click)="triggerMisterXPing()">
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="2" />
               <path d="M16.24 7.76a6 6 0 0 1 0 8.49" />
@@ -1115,8 +1140,8 @@
           </button>
         </div>
 
-        <!-- Virtual D-Pad for Test Mode -->
-        <div class="sim-controls" *ngIf="simulationMode">
+        <!-- Virtual D-Pad for Test Mode (Test-Lobby Only) -->
+        <div class="sim-controls" *ngIf="settings.isTestLobby && simulationMode">
           <div class="sim-pad">
             <button (click)="simulateStep('N')" aria-label="Nord">N</button>
             <div class="sim-row">

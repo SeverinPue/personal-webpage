@@ -3233,6 +3233,63 @@
   }
 }
 
+/* ==========================================================================
+   LIVE BUILD FOOTER & HEADER BADGE
+   ========================================================================== */
+.mx-build-footer {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: center;
+  font-family: var(--mono-font);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--text-muted);
+  user-select: all;
+}
+
+.lobby-build-pill {
+  font-family: var(--mono-font);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 2px 7px;
+  border-radius: 9999px;
+  white-space: nowrap;
+}
+
+.mx-btn.btn-test-lobby {
+  background: transparent;
+  color: #e4e4e7;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  font-size: 0.8rem;
+  padding: 10px 14px;
+
+  &:hover:not([disabled]) {
+    border-color: #fbbf24;
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.08);
+  }
+}
+
+.lobby-test-pill,
+.hud-test-pill {
+  font-family: var(--mono-font);
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #09090b;
+  background: #fbbf24;
+  padding: 2px 6px;
+  border-radius: 5px;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 
 
 

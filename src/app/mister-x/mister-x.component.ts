@@ -62,6 +62,7 @@ if (typeof window !== 'undefined') {
   } catch (e) {}
 }
 import { MisterXAudioService } from './mister-x-audio.service';
+import { BUILD_INFO } from '../../environments/build-info';
 import {
   Player,
   Role,
@@ -87,6 +88,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   @ViewChild('mapContainer', { static: false }) mapContainer!: ElementRef;
   @ViewChild('lobbyMapContainer', { static: false }) lobbyMapContainer!: ElementRef;
 
+  public readonly buildInfo = BUILD_INFO;
+
   // View state
   public viewState: 'JOIN_SCREEN' | 'LOBBY' | 'GAME' = 'JOIN_SCREEN';
   public gameStatus: GameStatus = 'LOBBY';
@@ -107,17 +110,18 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     centerLat: 47.3769, // Default Zurich or user GPS
     centerLng: 8.5417,
     radiusMeters: 800,
-    pingIntervalSeconds: 180, // 3 Minutes default
+    pingIntervalSeconds: 600, // 10 Minutes default
     catchRadiusMeters: 10,
     misterXPlayerId: '',
     gameDurationMinutes: 45,
-    jokersEnabled: true
+    jokersEnabled: true,
+    isTestLobby: false
   };
 
   // Ping tracking
   public pings: PingRecord[] = [];
   public lastPing: PingRecord | null = null;
-  public nextPingInSeconds = 180;
+  public nextPingInSeconds = 600;
   private pingTimerInterval: any = null;
   public nextPingTimestamp = 0;
 
@@ -167,7 +171,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   public readonly JOKER_DISTANCE_STEP_METERS = 250;
   public readonly JOKER_DROP_TARGET_COUNT = 6;
   public readonly JAMMER_DURATION_SECONDS = 45;
-  public readonly DELAY_BONUS_SECONDS = 60;
+  public readonly DELAY_BONUS_SECONDS = 180;
 
   public jokerInventory: Record<JokerType, number> = {
     BLACKOUT: 0,
@@ -399,7 +403,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
   // --- LOBBY CREATION & JOINING ---
 
-  public createLobby() {
+  public createLobby(isTestLobby = false) {
     if (!this.playerName.trim() || this.connecting) return;
     localStorage.setItem('mx_player_name', this.playerName.trim());
 
@@ -411,6 +415,13 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.roomCode = code;
     this.isHost = true;
+    this.simulationMode = false;
+    this.settings.isTestLobby = isTestLobby;
+    if (isTestLobby && this.settings.pingIntervalSeconds > 300) {
+      this.settings.pingIntervalSeconds = 180;
+    } else if (!isTestLobby && this.settings.pingIntervalSeconds < 300) {
+      this.settings.pingIntervalSeconds = 600;
+    }
     this.joinRoomInternal();
   }
 
@@ -419,6 +430,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     localStorage.setItem('mx_player_name', this.playerName.trim());
     this.roomCode = this.roomCode.toUpperCase().trim();
     this.isHost = false;
+    this.simulationMode = false;
+    this.settings.isTestLobby = false;
     this.joinRoomInternal();
   }
 
@@ -511,6 +524,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.lastPing = null;
     this.roomCode = '';
     this.isHost = false;
+    this.simulationMode = false;
+    this.settings.isTestLobby = false;
     this.router.navigate([], {
       relativeTo: this.route,
       queryParams: { room: null },
@@ -845,6 +860,9 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     // Reset previous round's tactical drawings & enable detective-only channel strictly for detectives
     this.resetTacticalState();
     this.resetJokerState(isFreshStart);
+    if (!this.settings.isTestLobby) {
+      this.simulationMode = false;
+    }
 
     if (this.myRole === 'MISTER_X' && this.settings.jokersEnabled !== false) {
       if (isFreshStart || !this.restoreJokerState()) {
@@ -959,7 +977,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
         return;
       }
 
-      if (this.simulationMode && this.activeTacticalTool === 'NONE') {
+      if (this.settings.isTestLobby && this.simulationMode && this.activeTacticalTool === 'NONE') {
         this.simulateMove(e.latlng.lat, e.latlng.lng);
       }
     });
@@ -2717,6 +2735,11 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   // --- SIMULATOR / TEST-MODUS CONTROLS ---
 
   public toggleSimulationMode() {
+    if (!this.settings.isTestLobby) {
+      this.simulationMode = false;
+      this.showToast('Test-Modus ist nur in einer Test-Lobby verfügbar.');
+      return;
+    }
     this.simulationMode = !this.simulationMode;
     if (this.simulationMode) {
       if (this.activeTacticalTool !== 'NONE') {
@@ -2729,6 +2752,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public simulateStep(direction: 'N' | 'S' | 'E' | 'W') {
+    if (!this.settings.isTestLobby) return;
     if (!this.currentLat || !this.currentLng) {
       this.currentLat = this.settings.centerLat;
       this.currentLng = this.settings.centerLng;
@@ -3042,9 +3066,9 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       case 'DELAY':
         return {
           type,
-          title: '+60s Aufschub',
-          shortTag: '+60',
-          desc: 'Verzögert den nächsten Ping um +60s.',
+          title: '+3 Min Aufschub',
+          shortTag: '+3m',
+          desc: 'Verzögert den nächsten Ping um +3 Min.',
           accent: '#06b6d4',
           svg: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`
         };
@@ -3330,7 +3354,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     });
 
     this.audio.playJokerActivateSound();
-    this.showToast(`Zeit-Aufschub aktiv: Nächster Ping +${this.DELAY_BONUS_SECONDS}s verzögert!`);
+    this.showToast(`Zeit-Aufschub aktiv: Nächster Ping +${Math.round(this.DELAY_BONUS_SECONDS / 60)} Min. verzögert!`);
   }
 
   private activateBlackoutJoker() {
