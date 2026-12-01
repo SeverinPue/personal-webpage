@@ -206,4 +206,61 @@ export class MisterXAudioService {
       }
     } catch (e) {}
   }
+
+  // Joker collected chime (walking onto drop or 250m distance bonus)
+  public playJokerCollectSound() {
+    if (!this.soundEnabled) return;
+    try {
+      this.initAudio();
+      if (!this.audioCtx) return;
+
+      const now = this.audioCtx.currentTime;
+      [587.33, 739.99, 987.77].forEach((freq, idx) => {
+        const osc = this.audioCtx!.createOscillator();
+        const gain = this.audioCtx!.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.08);
+        gain.gain.setValueAtTime(0.22, now + idx * 0.08);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.08 + 0.22);
+
+        osc.connect(gain);
+        gain.connect(this.audioCtx!.destination);
+        osc.start(now + idx * 0.08);
+        osc.stop(now + idx * 0.08 + 0.22);
+      });
+
+      if ('vibrate' in navigator) {
+        navigator.vibrate([70, 45, 110]);
+      }
+    } catch (e) {}
+  }
+
+  // Joker activated / Jammer pulse sound
+  public playJokerActivateSound() {
+    if (!this.soundEnabled) return;
+    try {
+      this.initAudio();
+      if (!this.audioCtx) return;
+
+      const now = this.audioCtx.currentTime;
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(360, now);
+      osc.frequency.exponentialRampToValueAtTime(1080, now + 0.18);
+      osc.frequency.exponentialRampToValueAtTime(640, now + 0.36);
+
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.38);
+
+      if ('vibrate' in navigator) {
+        navigator.vibrate([120, 60, 120]);
+      }
+    } catch (e) {}
+  }
 }

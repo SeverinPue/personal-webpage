@@ -4,6 +4,16 @@ export type GameStatus = 'LOBBY' | 'PLAYING' | 'CAUGHT' | 'ESCAPED' | 'ENDED';
 
 export type MapStyle = 'SWISSTOPO_COLOR' | 'SWISSTOPO_GREY' | 'SWISSTOPO_AERIAL' | 'OSM';
 
+export type JokerType = 'BLACKOUT' | 'DECOY' | 'JAMMER' | 'DELAY';
+
+export interface JokerDrop {
+  id: string;
+  type: JokerType;
+  lat: number;
+  lng: number;
+  spawnedAt: number;
+}
+
 export type TacticalTool =
   | 'NONE'
   | 'GOING'
@@ -70,6 +80,7 @@ export interface GameSettings {
   catchRadiusMeters: number; // e.g. 10m
   misterXPlayerId?: string; // empty means random
   gameDurationMinutes: number; // 0 = unlimited until caught
+  jokersEnabled?: boolean; // default true
 }
 
 export interface PingRecord {
@@ -79,10 +90,11 @@ export interface PingRecord {
   lng: number;
   accuracy?: number;
   address?: string;
+  suppressed?: boolean;
 }
 
 export interface GameEventMessage {
-  type: 'JOIN' | 'LEAVE' | 'SYNC_STATE' | 'SETTINGS' | 'START_GAME' | 'POS' | 'PING' | 'CATCH' | 'END_GAME' | 'MESSAGE' | 'REQUEST_SYNC';
+  type: 'JOIN' | 'LEAVE' | 'SYNC_STATE' | 'SETTINGS' | 'START_GAME' | 'POS' | 'PING' | 'CATCH' | 'END_GAME' | 'MESSAGE' | 'REQUEST_SYNC' | 'JOKER_ACTIVATE';
   senderId: string;
   senderName: string;
   timestamp: number;

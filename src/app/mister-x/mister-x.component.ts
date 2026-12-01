@@ -67,6 +67,8 @@ import {
   Role,
   GameStatus,
   MapStyle,
+  JokerType,
+  JokerDrop,
   GameSettings,
   PingRecord,
   GameEventMessage,
@@ -108,7 +110,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     pingIntervalSeconds: 180, // 3 Minutes default
     catchRadiusMeters: 10,
     misterXPlayerId: '',
-    gameDurationMinutes: 45
+    gameDurationMinutes: 45,
+    jokersEnabled: true
   };
 
   // Ping tracking
@@ -157,6 +160,37 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   private notificationTimer: any = null;
   public connectionError = '';
   public connecting = false;
+
+  // Mister X Joker System (collectible map drops + 250m walking bonus)
+  public readonly MAX_JOKER_INVENTORY = 5;
+  public readonly JOKER_COLLECT_RADIUS_METERS = 28;
+  public readonly JOKER_DISTANCE_STEP_METERS = 250;
+  public readonly JOKER_DROP_TARGET_COUNT = 6;
+  public readonly JAMMER_DURATION_SECONDS = 45;
+  public readonly DELAY_BONUS_SECONDS = 60;
+
+  public jokerInventory: Record<JokerType, number> = {
+    BLACKOUT: 0,
+    DECOY: 0,
+    JAMMER: 0,
+    DELAY: 0
+  };
+  public jokerDrops: JokerDrop[] = [];
+  private jokerDropMarkers = new Map<string, L.Marker>();
+  private jokerRespawnTimers: any[] = [];
+  public jokerDistanceProgress = 0;
+  private lastJokerTrackLat: number | null = null;
+  private lastJokerTrackLng: number | null = null;
+  private lastInventoryFullToastTime = 0;
+
+  public armedPingJoker: 'BLACKOUT' | 'DECOY' | null = null;
+  public armedDecoyCoords: { lat: number; lng: number } | null = null;
+  public pickingDecoyLocation = false;
+  private armedDecoyMarker: L.Marker | null = null;
+  public jokerDrawerOpen = false;
+  private hostPendingPingOverride: { type: 'BLACKOUT' } | { type: 'DECOY'; lat: number; lng: number } | null = null;
+  public jammerActiveUntil = 0;
+  public jammerRemainingSeconds = 0;
 
   // Detective Tactical Drawing Board (Detective-only!)
   public tacticalBarOpen = false;
@@ -356,6 +390,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.stopPingTimer();
     this.stopLocationHeartbeat();
     this.resetTacticalState();
+    this.resetJokerState(false);
     this.network.disconnect();
     this.subs.forEach(s => s.unsubscribe());
     if (this.gameMap) this.gameMap.remove();
@@ -466,6 +501,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.stopPingTimer();
     this.stopLocationHeartbeat();
     this.resetTacticalState();
+    this.resetJokerState(true);
     this.network.disconnect();
     this.viewState = 'JOIN_SCREEN';
     this.gameStatus = 'LOBBY';
@@ -790,11 +826,11 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       }
     });
 
-    this.applyGameStart(this.settings, assignedPlayers, Date.now() + this.settings.pingIntervalSeconds * 1000);
+    this.applyGameStart(this.settings, assignedPlayers, Date.now() + this.settings.pingIntervalSeconds * 1000, true);
   }
 
-  private applyGameStart(settings: GameSettings, assignedPlayers: Player[], nextPingTimestamp: number) {
-    this.settings = settings;
+  private applyGameStart(settings: GameSettings, assignedPlayers: Player[], nextPingTimestamp: number, isFreshStart = true) {
+    this.settings = { jokersEnabled: true, ...settings };
     this.players = assignedPlayers;
     this.gameStatus = 'PLAYING';
     this.viewState = 'GAME';
@@ -808,6 +844,15 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
     // Reset previous round's tactical drawings & enable detective-only channel strictly for detectives
     this.resetTacticalState();
+    this.resetJokerState(isFreshStart);
+
+    if (this.myRole === 'MISTER_X' && this.settings.jokersEnabled !== false) {
+      if (isFreshStart || !this.restoreJokerState()) {
+        this.spawnInitialJokerDrops();
+        this.saveJokerState();
+      }
+    }
+
     const isDetective = this.myRole === 'DETECTIVE';
     this.network.setTacticsSubscription(isDetective);
     if (isDetective) {
@@ -897,6 +942,11 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
         this.showMapStylePicker = false;
       }
 
+      if (this.myRole === 'MISTER_X' && this.pickingDecoyLocation) {
+        this.confirmDecoyLocation(e.latlng.lat, e.latlng.lng);
+        return;
+      }
+
       if (
         this.myRole === 'DETECTIVE' &&
         (this.activeTacticalTool === 'GOING' ||
@@ -973,6 +1023,14 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       this.tacticalLayers.clear();
       this.tacticalArrowUpdaters = [];
       this.tacticalAnnotations.forEach(a => this.renderTacticalAnnotation(a));
+    }
+
+    // Render Mister X collectible Joker drops & armed decoy marker
+    if (this.myRole === 'MISTER_X' && this.settings.jokersEnabled !== false) {
+      this.renderJokerDrops();
+      if (this.armedPingJoker === 'DECOY' && this.armedDecoyCoords) {
+        this.renderArmedDecoyMarker(this.armedDecoyCoords.lat, this.armedDecoyCoords.lng);
+      }
     }
 
     // Trigger initial render
@@ -1107,9 +1165,12 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     // Update map marker for self
     this.updatePlayerMapMarker(this.myPlayer);
 
-    // If game is active, check catch conditions
+    // If game is active, check catch conditions & Mister X Joker drops
     if (this.gameStatus === 'PLAYING') {
       this.evaluateCatchRadius();
+      if (this.myRole === 'MISTER_X' && this.settings.jokersEnabled !== false) {
+        this.evaluateJokerCollection(lat, lng, accuracy);
+      }
     }
   }
 
@@ -1136,6 +1197,9 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     const diff = Math.max(0, Math.floor((this.nextPingTimestamp - now) / 1000));
     this.nextPingInSeconds = diff;
 
+    // Also tick Jammer countdown if active
+    this.updateJammerCountdown();
+
     // Sound alert at 5, 4, 3, 2, 1 seconds
     if (diff <= 5 && diff > 0) {
       this.audio.playTickSound();
@@ -1148,6 +1212,19 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   public triggerMisterXPing() {
+    if (this.hostPendingPingOverride?.type === 'BLACKOUT') {
+      this.hostPendingPingOverride = null;
+      this.broadcastPingRecord(0, 0, undefined, true);
+      return;
+    }
+
+    if (this.hostPendingPingOverride?.type === 'DECOY') {
+      const decoy = this.hostPendingPingOverride;
+      this.hostPendingPingOverride = null;
+      this.broadcastPingRecord(decoy.lat, decoy.lng, 12, false);
+      return;
+    }
+
     const misterX = this.players.find(p => p.role === 'MISTER_X');
     if (!misterX || misterX.lat === undefined || misterX.lng === undefined) {
       // Mister X coords not yet received or solo test
@@ -1159,7 +1236,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     }
   }
 
-  private broadcastPingRecord(lat: number, lng: number, accuracy?: number) {
+  private broadcastPingRecord(lat: number, lng: number, accuracy?: number, suppressed = false) {
     const pingNumber = this.pings.length + 1;
     const nextTimestamp = Date.now() + this.settings.pingIntervalSeconds * 1000;
 
@@ -1168,7 +1245,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       timestamp: Date.now(),
       lat,
       lng,
-      accuracy
+      accuracy,
+      suppressed
     };
 
     this.network.publishEvent({
@@ -1190,12 +1268,36 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       return;
     }
     this.pings.push(record);
-    this.lastPing = record;
     this.nextPingTimestamp = nextTimestamp;
+
+    if (record.suppressed) {
+      if (this.myRole === 'MISTER_X' && this.armedPingJoker === 'BLACKOUT') {
+        this.armedPingJoker = null;
+        this.saveJokerState();
+      }
+      this.audio.playJokerActivateSound();
+      this.showToast(
+        this.myRole === 'MISTER_X'
+          ? `Blackout erfolgreich — Ortung #${record.pingNumber} blockiert!`
+          : `BLACKOUT! Ping #${record.pingNumber} wurde von Mister X blockiert!`
+      );
+      return;
+    }
+
+    this.lastPing = record;
 
     // Audio & vibration alert!
     this.audio.playPingSound();
-    this.showToast(`PING #${record.pingNumber} — Mister X geortet`);
+
+    if (this.myRole === 'MISTER_X' && this.armedPingJoker === 'DECOY') {
+      this.armedPingJoker = null;
+      this.armedDecoyCoords = null;
+      this.removeArmedDecoyMarker();
+      this.saveJokerState();
+      this.showToast(`Phantom-Ping #${record.pingNumber} ausgespielt — Detektive getäuscht!`);
+    } else {
+      this.showToast(`PING #${record.pingNumber} — Mister X geortet`);
+    }
 
     // Add marker on Leaflet map
     this.addPingMarkerToMap(record);
@@ -1207,7 +1309,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private addPingMarkerToMap(record: PingRecord) {
-    if (!this.gameMap) return;
+    if (!this.gameMap || record.suppressed) return;
 
     // Stylized Monochrome Sonar Ping marker
     const pingHtml = `
@@ -1231,9 +1333,11 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
     this.pingMarkers.push(marker);
 
-    // Update polyline trail
+    // Update polyline trail (skip suppressed Blackout entries)
     if (this.pingTrailPolyline) {
-      const latlngs = this.pings.map(p => [p.lat, p.lng] as L.LatLngTuple);
+      const latlngs = this.pings
+        .filter(p => !p.suppressed)
+        .map(p => [p.lat, p.lng] as L.LatLngTuple);
       this.pingTrailPolyline.setLatLngs(latlngs);
     }
   }
@@ -1313,6 +1417,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.catchModalDismissed = false;
     this.audio.playCatchSound();
     this.stopPingTimer();
+    this.resetJokerState(true);
     this.showToast(`ZUGRIFF ERFOLGREICH — Mister X gestellt von ${catcherName}`);
   }
 
@@ -1365,6 +1470,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.stopPingTimer();
     this.stopLocationHeartbeat();
     this.resetTacticalState();
+    this.resetJokerState(true);
     this.network.setTacticsSubscription(false);
 
     // Clear map markers
@@ -1417,7 +1523,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
                 gameStatus: this.gameStatus,
                 players: this.players,
                 pings: this.pings,
-                nextPingTimestamp: this.nextPingTimestamp
+                nextPingTimestamp: this.nextPingTimestamp,
+                jammerActiveUntil: this.jammerActiveUntil
               }
             });
           }
@@ -1454,7 +1561,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
       case 'SETTINGS': {
         if (!this.isHost && msg.payload.settings) {
-          this.settings = msg.payload.settings;
+          this.settings = { jokersEnabled: true, ...msg.payload.settings };
           this.updateLobbyMapCenter();
         }
         break;
@@ -1472,7 +1579,8 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
               gameStatus: this.gameStatus,
               players: this.players,
               pings: this.pings,
-              nextPingTimestamp: this.nextPingTimestamp
+              nextPingTimestamp: this.nextPingTimestamp,
+              jammerActiveUntil: this.jammerActiveUntil
             }
           });
         }
@@ -1481,7 +1589,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
       case 'SYNC_STATE': {
         if (!this.isHost && msg.payload.settings) {
-          this.settings = msg.payload.settings;
+          this.settings = { jokersEnabled: true, ...msg.payload.settings };
           this.players = msg.payload.players || this.players;
 
           // If current player is marked as host in the received player list, update isHost
@@ -1492,9 +1600,12 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
           // If game is in progress
           if (msg.payload.gameStatus === 'PLAYING') {
-            this.applyGameStart(msg.payload.settings, msg.payload.players, msg.payload.nextPingTimestamp);
+            this.applyGameStart(msg.payload.settings, msg.payload.players, msg.payload.nextPingTimestamp, false);
             if (msg.payload.pings) {
               msg.payload.pings.forEach((p: PingRecord) => this.applyNewPing(p, msg.payload.nextPingTimestamp));
+            }
+            if (msg.payload.jammerActiveUntil && msg.payload.jammerActiveUntil > Date.now()) {
+              this.applyJammer(msg.payload.jammerActiveUntil, true);
             }
           }
         }
@@ -1503,7 +1614,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
       case 'START_GAME': {
         if (msg.payload.settings && msg.payload.players) {
-          this.applyGameStart(msg.payload.settings, msg.payload.players, msg.payload.startPingTimestamp);
+          this.applyGameStart(msg.payload.settings, msg.payload.players, msg.payload.startPingTimestamp, true);
         }
         break;
       }
@@ -1511,6 +1622,32 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       case 'PING': {
         if (msg.payload.record && msg.senderId !== this.playerId) {
           this.applyNewPing(msg.payload.record, msg.payload.nextPingTimestamp);
+        }
+        break;
+      }
+
+      case 'JOKER_ACTIVATE': {
+        if (msg.senderId === this.playerId) break;
+        const jokerType = msg.payload?.jokerType as JokerType | undefined;
+        if (!jokerType) break;
+
+        if (jokerType === 'DELAY' && msg.payload.nextPingTimestamp) {
+          this.nextPingTimestamp = Math.max(this.nextPingTimestamp, msg.payload.nextPingTimestamp);
+          this.updatePingCountdown();
+          if (this.myRole === 'DETECTIVE') {
+            this.audio.playTickSound();
+            this.showToast(`ZEIT-JOKER: Mister X hat die nächste Ortung um +${this.DELAY_BONUS_SECONDS}s verzögert!`);
+          }
+        } else if (jokerType === 'BLACKOUT') {
+          if (this.isHost) {
+            this.hostPendingPingOverride = { type: 'BLACKOUT' };
+          }
+        } else if (jokerType === 'DECOY') {
+          if (this.isHost && msg.payload.lat !== undefined && msg.payload.lng !== undefined) {
+            this.hostPendingPingOverride = { type: 'DECOY', lat: msg.payload.lat, lng: msg.payload.lng };
+          }
+        } else if (jokerType === 'JAMMER' && msg.payload.jammerUntil) {
+          this.applyJammer(msg.payload.jammerUntil, false);
         }
         break;
       }
@@ -1540,6 +1677,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
         this.stopPingTimer();
         this.stopLocationHeartbeat();
         this.resetTacticalState();
+        this.resetJokerState(true);
         this.network.setTacticsSubscription(false);
         this.showToast(
           msg.payload?.aborted
@@ -1586,11 +1724,12 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     player.isOutOfBounds = distFromCenter > (this.settings.radiusMeters + buffer);
 
     // Visibility rules:
-    // - Detective sees themselves and ALL other Detectives live.
+    // - Detective sees themselves and other Detectives live (unless Jammer Joker is active!).
     // - Detective DOES NOT see Mister X live (only periodic pings!).
     // - Mister X sees themselves and ALL Detectives live.
     const isMisterX = player.role === 'MISTER_X';
-    const shouldShow = (this.myRole === 'MISTER_X') || (!isMisterX) || (this.gameStatus !== 'PLAYING');
+    const hiddenByJammer = this.gameStatus === 'PLAYING' && this.myRole === 'DETECTIVE' && this.isJammerActive();
+    const shouldShow = (this.myRole === 'MISTER_X') || (!isMisterX && !hiddenByJammer) || (this.gameStatus !== 'PLAYING');
 
     if (shouldShow) {
       this.updatePlayerMapMarker(player);
@@ -1618,11 +1757,12 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     // Render other players
+    const hiddenByJammer = this.gameStatus === 'PLAYING' && this.myRole === 'DETECTIVE' && this.isJammerActive();
     this.players.forEach(p => {
       if (p.id === this.playerId) return;
       if (p.lat !== undefined && p.lng !== undefined) {
         const isMisterX = p.role === 'MISTER_X';
-        const shouldShow = (this.myRole === 'MISTER_X') || (!isMisterX) || (this.gameStatus !== 'PLAYING');
+        const shouldShow = (this.myRole === 'MISTER_X') || (!isMisterX && !hiddenByJammer) || (this.gameStatus !== 'PLAYING');
         if (shouldShow) {
           this.updatePlayerMapMarker(p);
         } else {
@@ -1652,8 +1792,13 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     const isMe = player.id === this.playerId;
     const isMisterX = player.role === 'MISTER_X';
 
-    // In game, detectives must never see Mister X live
-    if (this.gameStatus === 'PLAYING' && this.myRole === 'DETECTIVE' && isMisterX && !isMe) {
+    // In game, detectives must never see Mister X live (nor teammates during Jammer)
+    if (
+      this.gameStatus === 'PLAYING' &&
+      this.myRole === 'DETECTIVE' &&
+      !isMe &&
+      (isMisterX || this.isJammerActive())
+    ) {
       const existing = this.playerMarkers.get(player.id);
       if (existing) {
         existing.remove();
@@ -1702,6 +1847,10 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
   public toggleTacticalBar() {
     if (this.myRole !== 'DETECTIVE') return;
+    if (this.isJammerActive()) {
+      this.showToast(`Radar gestört (${this.jammerRemainingSeconds}s) — Taktik-Board blockiert!`);
+      return;
+    }
     this.tacticalBarOpen = !this.tacticalBarOpen;
     if (this.tacticalBarOpen) {
       this.closeAllDrawers();
@@ -1715,6 +1864,10 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
 
   public activateGoingQuickTool() {
     if (this.myRole !== 'DETECTIVE') return;
+    if (this.isJammerActive()) {
+      this.showToast(`Radar gestört (${this.jammerRemainingSeconds}s) — Markierung blockiert!`);
+      return;
+    }
     if (this.activeTacticalTool === 'GOING') {
       this.selectTacticalTool('NONE');
       return;
@@ -2655,6 +2808,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.showPingHistory) {
       this.showPlayerListDrawer = false;
       this.showMapStylePicker = false;
+      this.jokerDrawerOpen = false;
       this.closeTacticalBar();
     }
   }
@@ -2664,6 +2818,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.showPlayerListDrawer) {
       this.showPingHistory = false;
       this.showMapStylePicker = false;
+      this.jokerDrawerOpen = false;
       this.closeTacticalBar();
     }
   }
@@ -2672,10 +2827,11 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.showPingHistory = false;
     this.showPlayerListDrawer = false;
     this.showMapStylePicker = false;
+    this.jokerDrawerOpen = false;
   }
 
   public centerOnPing(ping: PingRecord) {
-    if (!this.gameMap) return;
+    if (!this.gameMap || ping.suppressed) return;
     this.gameMap.setView([ping.lat, ping.lng], 16);
     this.closeAllDrawers();
     this.showToast(`Auf Ping #${ping.pingNumber} zentriert`);
@@ -2829,4 +2985,596 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       this.network.reconnect();
     }
   };
+
+  // --- MISTER X JOKER ENGINE (EARNABLE DROPS + 250M BONUS) ---
+
+  public toggleJokersSetting() {
+    if (!this.isHost) return;
+    this.settings.jokersEnabled = this.settings.jokersEnabled === false;
+    this.broadcastSettings();
+  }
+
+  public getTotalJokerCount(): number {
+    return (
+      this.jokerInventory.BLACKOUT +
+      this.jokerInventory.DECOY +
+      this.jokerInventory.JAMMER +
+      this.jokerInventory.DELAY
+    );
+  }
+
+  public getJokerMeta(type: JokerType): {
+    type: JokerType;
+    title: string;
+    shortTag: string;
+    desc: string;
+    accent: string;
+    svg: string;
+  } {
+    switch (type) {
+      case 'BLACKOUT':
+        return {
+          type,
+          title: 'Blackout',
+          shortTag: 'BLK',
+          desc: 'Nächster Radar-Ping fällt komplett aus.',
+          accent: '#a855f7',
+          svg: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`
+        };
+      case 'DECOY':
+        return {
+          type,
+          title: 'Phantom-Ping',
+          shortTag: 'KÖD',
+          desc: 'Nächster Ping sendet deinen Köder-Ort.',
+          accent: '#f59e0b',
+          svg: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>`
+        };
+      case 'JAMMER':
+        return {
+          type,
+          title: 'Störsender',
+          shortTag: 'STÖ',
+          desc: '45s Blindheit: Team-Pins & Taktik gestört.',
+          accent: '#ef4444',
+          svg: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`
+        };
+      case 'DELAY':
+        return {
+          type,
+          title: '+60s Aufschub',
+          shortTag: '+60',
+          desc: 'Verzögert den nächsten Ping um +60s.',
+          accent: '#06b6d4',
+          svg: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`
+        };
+    }
+  }
+
+  public toggleJokerDrawer() {
+    if (this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
+    this.jokerDrawerOpen = !this.jokerDrawerOpen;
+    if (this.jokerDrawerOpen) {
+      this.showPingHistory = false;
+      this.showPlayerListDrawer = false;
+      this.showMapStylePicker = false;
+    }
+  }
+
+  public isJammerActive(): boolean {
+    return this.jammerActiveUntil > Date.now();
+  }
+
+  private updateJammerCountdown() {
+    if (this.jammerActiveUntil <= 0) {
+      this.jammerRemainingSeconds = 0;
+      return;
+    }
+    const remaining = Math.max(0, Math.ceil((this.jammerActiveUntil - Date.now()) / 1000));
+    const wasActive = this.jammerRemainingSeconds > 0;
+    this.jammerRemainingSeconds = remaining;
+
+    if (remaining === 0 && wasActive) {
+      this.jammerActiveUntil = 0;
+      if (this.myRole === 'DETECTIVE') {
+        this.renderAllPlayerMarkers();
+        this.showToast('Radar-Störung beendet — Team-Ortung wieder aktiv!');
+      } else if (this.myRole === 'MISTER_X') {
+        this.showToast('Störsender abgelaufen.');
+      }
+    }
+  }
+
+  private applyJammer(until: number, silent = false) {
+    this.jammerActiveUntil = until;
+    this.updateJammerCountdown();
+
+    if (this.myRole === 'DETECTIVE') {
+      this.closeTacticalBar();
+      this.renderAllPlayerMarkers();
+      if (!silent) {
+        this.audio.playJokerActivateSound();
+        this.showToast(`RADAR-STÖRUNG! Team-Pins & Taktik für ${this.jammerRemainingSeconds}s blockiert!`);
+      }
+    }
+  }
+
+  private spawnInitialJokerDrops() {
+    if (this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
+    this.clearJokerDropMarkers();
+    this.jokerDrops = [];
+
+    // Guarantee one of each joker type initially, plus 2 random drops
+    const seedTypes: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
+    const allTypes: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
+    while (seedTypes.length < this.JOKER_DROP_TARGET_COUNT) {
+      seedTypes.push(allTypes[Math.floor(Math.random() * allTypes.length)]);
+    }
+
+    seedTypes.forEach(type => this.spawnSingleJokerDrop(type, false));
+    this.renderJokerDrops();
+  }
+
+  private spawnSingleJokerDrop(forcedType?: JokerType, renderNow = true) {
+    if (this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
+    if (this.jokerDrops.length >= this.JOKER_DROP_TARGET_COUNT) return;
+
+    const allTypes: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
+    const type = forcedType || allTypes[Math.floor(Math.random() * allTypes.length)];
+
+    const centerLat = this.settings.centerLat;
+    const centerLng = this.settings.centerLng;
+    const radius = Math.max(150, this.settings.radiusMeters || 800);
+    const minPlayerDist = Math.min(80, Math.max(35, radius * 0.12));
+    const minDropSep = Math.min(160, Math.max(50, radius * 0.2));
+    const cosLat = Math.max(0.2, Math.cos((centerLat * Math.PI) / 180));
+
+    let bestLat = centerLat;
+    let bestLng = centerLng;
+
+    for (let attempt = 0; attempt < 18; attempt++) {
+      // Uniform-ish area distribution inside [18% .. 84%] of zone radius
+      const frac = 0.18 + Math.sqrt(Math.random()) * 0.66;
+      const distMeters = radius * frac;
+      const angle = Math.random() * Math.PI * 2;
+      const candLat = centerLat + (distMeters * Math.cos(angle)) / 111320;
+      const candLng = centerLng + (distMeters * Math.sin(angle)) / (111320 * cosLat);
+
+      const farFromPlayer =
+        this.currentLat === null ||
+        this.currentLng === null ||
+        this.calculateDistance(this.currentLat, this.currentLng, candLat, candLng) >= minPlayerDist;
+
+      const farFromDrops = this.jokerDrops.every(
+        d => this.calculateDistance(d.lat, d.lng, candLat, candLng) >= minDropSep
+      );
+
+      bestLat = candLat;
+      bestLng = candLng;
+      if (farFromPlayer && farFromDrops) break;
+    }
+
+    const drop: JokerDrop = {
+      id: 'jd_' + Math.random().toString(36).substring(2, 9),
+      type,
+      lat: bestLat,
+      lng: bestLng,
+      spawnedAt: Date.now()
+    };
+
+    this.jokerDrops.push(drop);
+    if (renderNow) {
+      this.renderSingleJokerDropMarker(drop);
+    }
+  }
+
+  private clearJokerDropMarkers() {
+    this.jokerDropMarkers.forEach(m => m.remove());
+    this.jokerDropMarkers.clear();
+  }
+
+  private renderJokerDrops() {
+    if (!this.gameMap || this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
+    this.clearJokerDropMarkers();
+    this.jokerDrops.forEach(d => this.renderSingleJokerDropMarker(d));
+  }
+
+  private renderSingleJokerDropMarker(drop: JokerDrop) {
+    if (!this.gameMap || this.myRole !== 'MISTER_X') return;
+    const meta = this.getJokerMeta(drop.type);
+
+    const html = `
+      <div class="joker-drop-marker" style="--joker-accent: ${meta.accent}">
+        <div class="joker-drop-pulse"></div>
+        <div class="joker-drop-core">${meta.svg}</div>
+        <div class="joker-drop-tag">${meta.shortTag}</div>
+      </div>
+    `;
+
+    const icon = L.divIcon({
+      className: 'mx-joker-div-icon',
+      html,
+      iconSize: [48, 52],
+      iconAnchor: [24, 24]
+    });
+
+    const marker = L.marker([drop.lat, drop.lng], { icon, zIndexOffset: 430 })
+      .addTo(this.gameMap)
+      .bindPopup(
+        `<strong>Joker-Drop: ${meta.title}</strong><br><span style="font-size:12px;">Laufe auf ca. 28m heran zum Einsammeln!</span>`
+      );
+
+    this.jokerDropMarkers.set(drop.id, marker);
+  }
+
+  private evaluateJokerCollection(lat: number, lng: number, accuracy?: number) {
+    if (this.gameStatus !== 'PLAYING' || this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
+
+    let changed = false;
+
+    // 1. Check nearby collectible Joker supply drops
+    const pickupRadius = Math.max(this.JOKER_COLLECT_RADIUS_METERS, Math.min(accuracy || 20, 35));
+    const remainingDrops: JokerDrop[] = [];
+
+    for (const drop of this.jokerDrops) {
+      const dist = this.calculateDistance(lat, lng, drop.lat, drop.lng);
+      if (dist <= pickupRadius) {
+        if (this.getTotalJokerCount() >= this.MAX_JOKER_INVENTORY) {
+          remainingDrops.push(drop);
+          const now = Date.now();
+          if (now - this.lastInventoryFullToastTime > 10000) {
+            this.lastInventoryFullToastTime = now;
+            this.showToast(`Joker-Inventar voll (${this.MAX_JOKER_INVENTORY}/${this.MAX_JOKER_INVENTORY}) — erst einen einsetzen!`);
+          }
+        } else {
+          this.jokerInventory[drop.type]++;
+          const marker = this.jokerDropMarkers.get(drop.id);
+          if (marker) {
+            marker.remove();
+            this.jokerDropMarkers.delete(drop.id);
+          }
+          const meta = this.getJokerMeta(drop.type);
+          this.audio.playJokerCollectSound();
+          this.showToast(`Joker eingesammelt: ${meta.title}!`);
+          changed = true;
+
+          const respawnTimer = setTimeout(() => {
+            if (this.gameStatus === 'PLAYING' && this.myRole === 'MISTER_X' && this.settings.jokersEnabled !== false) {
+              this.spawnSingleJokerDrop(undefined, true);
+              this.saveJokerState();
+            }
+          }, 25000);
+          this.jokerRespawnTimers.push(respawnTimer);
+        }
+      } else {
+        remainingDrops.push(drop);
+      }
+    }
+    this.jokerDrops = remainingDrops;
+
+    // 2. Track walking distance toward 250m random Joker bonus
+    if (this.lastJokerTrackLat === null || this.lastJokerTrackLng === null) {
+      this.lastJokerTrackLat = lat;
+      this.lastJokerTrackLng = lng;
+      changed = true;
+    } else {
+      const stepDist = this.calculateDistance(this.lastJokerTrackLat, this.lastJokerTrackLng, lat, lng);
+      const isValidStep = stepDist >= 8 && (this.simulationMode || stepDist <= 250);
+      if (isValidStep) {
+        this.lastJokerTrackLat = lat;
+        this.lastJokerTrackLng = lng;
+        this.jokerDistanceProgress += stepDist;
+        changed = true;
+
+        while (this.jokerDistanceProgress >= this.JOKER_DISTANCE_STEP_METERS) {
+          this.jokerDistanceProgress -= this.JOKER_DISTANCE_STEP_METERS;
+          if (this.getTotalJokerCount() < this.MAX_JOKER_INVENTORY) {
+            const types: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
+            const reward = types[Math.floor(Math.random() * types.length)];
+            this.jokerInventory[reward]++;
+            const meta = this.getJokerMeta(reward);
+            this.audio.playJokerCollectSound();
+            this.showToast(`250m Lauf-Bonus: Joker „${meta.title}“ erhalten!`);
+          } else {
+            this.showToast(`250m erreicht — Joker-Inventar ist voll (${this.MAX_JOKER_INVENTORY}/${this.MAX_JOKER_INVENTORY}).`);
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      this.saveJokerState();
+    }
+  }
+
+  public useJoker(type: JokerType) {
+    if (this.gameStatus !== 'PLAYING' || this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
+    if (this.jokerInventory[type] <= 0) {
+      this.showToast('Kein Joker dieses Typs im Inventar — sammle Drops oder laufe 250m!');
+      return;
+    }
+
+    switch (type) {
+      case 'DELAY':
+        this.activateDelayJoker();
+        break;
+      case 'BLACKOUT':
+        this.activateBlackoutJoker();
+        break;
+      case 'DECOY':
+        this.startDecoyPlacement();
+        break;
+      case 'JAMMER':
+        this.activateJammerJoker();
+        break;
+    }
+  }
+
+  private activateDelayJoker() {
+    this.jokerInventory.DELAY--;
+    const newNextPing = Math.max(this.nextPingTimestamp, Date.now()) + this.DELAY_BONUS_SECONDS * 1000;
+    this.nextPingTimestamp = newNextPing;
+    this.updatePingCountdown();
+    this.jokerDrawerOpen = false;
+    this.saveJokerState();
+
+    this.network.publishEvent({
+      type: 'JOKER_ACTIVATE',
+      senderId: this.playerId,
+      senderName: this.playerName,
+      timestamp: Date.now(),
+      payload: {
+        jokerType: 'DELAY',
+        nextPingTimestamp: newNextPing
+      }
+    });
+
+    this.audio.playJokerActivateSound();
+    this.showToast(`Zeit-Aufschub aktiv: Nächster Ping +${this.DELAY_BONUS_SECONDS}s verzögert!`);
+  }
+
+  private activateBlackoutJoker() {
+    if (this.armedPingJoker !== null) {
+      this.showToast(
+        this.armedPingJoker === 'BLACKOUT'
+          ? 'Blackout ist für den nächsten Ping bereits scharf!'
+          : 'Phantom-Ping ist für den nächsten Ping bereits scharf!'
+      );
+      return;
+    }
+
+    this.jokerInventory.BLACKOUT--;
+    this.armedPingJoker = 'BLACKOUT';
+    this.jokerDrawerOpen = false;
+    this.saveJokerState();
+
+    if (this.isHost) {
+      this.hostPendingPingOverride = { type: 'BLACKOUT' };
+    }
+
+    this.network.publishEvent({
+      type: 'JOKER_ACTIVATE',
+      senderId: this.playerId,
+      senderName: this.playerName,
+      timestamp: Date.now(),
+      payload: { jokerType: 'BLACKOUT' }
+    });
+
+    this.audio.playJokerActivateSound();
+    this.showToast('Blackout scharf: Der nächste Radar-Ping entfällt komplett!');
+  }
+
+  private startDecoyPlacement() {
+    if (this.armedPingJoker !== null) {
+      this.showToast(
+        this.armedPingJoker === 'DECOY'
+          ? 'Phantom-Ping ist für den nächsten Ping bereits scharf!'
+          : 'Blackout ist für den nächsten Ping bereits scharf!'
+      );
+      return;
+    }
+    this.pickingDecoyLocation = true;
+    this.jokerDrawerOpen = false;
+    this.showToast('Tippe auf die Karte, wo der falsche Ping erscheinen soll!');
+  }
+
+  public cancelDecoyPlacement() {
+    this.pickingDecoyLocation = false;
+  }
+
+  public placeRandomDecoy() {
+    if (this.myRole !== 'MISTER_X' || !this.pickingDecoyLocation) return;
+    const baseLat = this.currentLat || this.settings.centerLat;
+    const baseLng = this.currentLng || this.settings.centerLng;
+    const radius = Math.max(120, this.settings.radiusMeters || 800);
+    const cosLat = Math.max(0.2, Math.cos((this.settings.centerLat * Math.PI) / 180));
+
+    // Pick a spot ~180-320m away inside the zone
+    let targetLat = this.settings.centerLat;
+    let targetLng = this.settings.centerLng;
+    for (let i = 0; i < 12; i++) {
+      const dist = Math.min(radius * 0.5, 180 + Math.random() * 160);
+      const angle = Math.random() * Math.PI * 2;
+      const candLat = baseLat + (dist * Math.cos(angle)) / 111320;
+      const candLng = baseLng + (dist * Math.sin(angle)) / (111320 * cosLat);
+      if (this.calculateDistance(this.settings.centerLat, this.settings.centerLng, candLat, candLng) <= radius * 0.92) {
+        targetLat = candLat;
+        targetLng = candLng;
+        break;
+      }
+    }
+
+    this.confirmDecoyLocation(targetLat, targetLng);
+  }
+
+  public confirmDecoyLocation(lat: number, lng: number) {
+    if (this.myRole !== 'MISTER_X' || this.jokerInventory.DECOY <= 0) {
+      this.pickingDecoyLocation = false;
+      return;
+    }
+
+    const distFromCenter = this.calculateDistance(lat, lng, this.settings.centerLat, this.settings.centerLng);
+    if (distFromCenter > this.settings.radiusMeters * 1.02) {
+      this.showToast('Bitte Köder innerhalb der blauen Spielzone setzen!');
+      return;
+    }
+
+    this.jokerInventory.DECOY--;
+    this.pickingDecoyLocation = false;
+    this.armedPingJoker = 'DECOY';
+    this.armedDecoyCoords = { lat, lng };
+    this.renderArmedDecoyMarker(lat, lng);
+    this.saveJokerState();
+
+    if (this.isHost) {
+      this.hostPendingPingOverride = { type: 'DECOY', lat, lng };
+    }
+
+    this.network.publishEvent({
+      type: 'JOKER_ACTIVATE',
+      senderId: this.playerId,
+      senderName: this.playerName,
+      timestamp: Date.now(),
+      payload: {
+        jokerType: 'DECOY',
+        lat,
+        lng
+      }
+    });
+
+    this.audio.playJokerActivateSound();
+    this.showToast('Phantom-Ping scharf! Nächste Ortung zeigt auf deinen Köder.');
+  }
+
+  private renderArmedDecoyMarker(lat: number, lng: number) {
+    if (!this.gameMap || this.myRole !== 'MISTER_X') return;
+    this.removeArmedDecoyMarker();
+
+    const html = `
+      <div class="joker-decoy-ghost">
+        <div class="joker-decoy-ring"></div>
+        <div class="joker-decoy-core">KÖDER</div>
+      </div>
+    `;
+    const icon = L.divIcon({
+      className: 'mx-joker-div-icon',
+      html,
+      iconSize: [52, 52],
+      iconAnchor: [26, 26]
+    });
+
+    this.armedDecoyMarker = L.marker([lat, lng], { icon, zIndexOffset: 440 })
+      .addTo(this.gameMap)
+      .bindPopup('<strong>Phantom-Ping (Köder)</strong><br>Wird beim nächsten Ping an die Detektive gesendet.');
+  }
+
+  private removeArmedDecoyMarker() {
+    if (this.armedDecoyMarker) {
+      this.armedDecoyMarker.remove();
+      this.armedDecoyMarker = null;
+    }
+  }
+
+  private activateJammerJoker() {
+    if (this.isJammerActive()) {
+      this.showToast(`Störsender läuft bereits (${this.jammerRemainingSeconds}s)!`);
+      return;
+    }
+
+    this.jokerInventory.JAMMER--;
+    const until = Date.now() + this.JAMMER_DURATION_SECONDS * 1000;
+    this.jokerDrawerOpen = false;
+    this.applyJammer(until, true);
+    this.saveJokerState();
+
+    this.network.publishEvent({
+      type: 'JOKER_ACTIVATE',
+      senderId: this.playerId,
+      senderName: this.playerName,
+      timestamp: Date.now(),
+      payload: {
+        jokerType: 'JAMMER',
+        jammerUntil: until
+      }
+    });
+
+    this.audio.playJokerActivateSound();
+    this.showToast(`Störsender aktiv: Detektiv-Teamradar für ${this.JAMMER_DURATION_SECONDS}s gestört!`);
+  }
+
+  private getJokerStorageKey(): string {
+    return `mx_joker_state_${this.roomCode || 'default'}`;
+  }
+
+  private saveJokerState() {
+    if (!this.roomCode || this.myRole !== 'MISTER_X') return;
+    try {
+      localStorage.setItem(
+        this.getJokerStorageKey(),
+        JSON.stringify({
+          jokerInventory: this.jokerInventory,
+          jokerDrops: this.jokerDrops,
+          jokerDistanceProgress: this.jokerDistanceProgress,
+          armedPingJoker: this.armedPingJoker,
+          armedDecoyCoords: this.armedDecoyCoords
+        })
+      );
+    } catch (e) {}
+  }
+
+  private restoreJokerState(): boolean {
+    if (!this.roomCode || this.myRole !== 'MISTER_X') return false;
+    try {
+      const raw = localStorage.getItem(this.getJokerStorageKey());
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (data.jokerInventory) {
+        this.jokerInventory = {
+          BLACKOUT: data.jokerInventory.BLACKOUT || 0,
+          DECOY: data.jokerInventory.DECOY || 0,
+          JAMMER: data.jokerInventory.JAMMER || 0,
+          DELAY: data.jokerInventory.DELAY || 0
+        };
+      }
+      if (Array.isArray(data.jokerDrops)) {
+        this.jokerDrops = data.jokerDrops;
+      }
+      this.jokerDistanceProgress = data.jokerDistanceProgress || 0;
+      this.armedPingJoker = data.armedPingJoker || null;
+      this.armedDecoyCoords = data.armedDecoyCoords || null;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  private resetJokerState(clearSaved = true) {
+    this.jokerRespawnTimers.forEach(t => clearTimeout(t));
+    this.jokerRespawnTimers = [];
+    this.clearJokerDropMarkers();
+    this.removeArmedDecoyMarker();
+    this.jokerDrops = [];
+    this.jokerInventory = {
+      BLACKOUT: 0,
+      DECOY: 0,
+      JAMMER: 0,
+      DELAY: 0
+    };
+    this.jokerDistanceProgress = 0;
+    this.lastJokerTrackLat = null;
+    this.lastJokerTrackLng = null;
+    this.armedPingJoker = null;
+    this.armedDecoyCoords = null;
+    this.pickingDecoyLocation = false;
+    this.jokerDrawerOpen = false;
+    this.hostPendingPingOverride = null;
+    this.jammerActiveUntil = 0;
+    this.jammerRemainingSeconds = 0;
+
+    if (clearSaved && this.roomCode) {
+      try {
+        localStorage.removeItem(this.getJokerStorageKey());
+      } catch (e) {}
+    }
+  }
 }

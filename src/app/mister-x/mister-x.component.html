@@ -274,7 +274,11 @@
             </div>
             <div class="param-tile">
               <span class="param-label">Fang-Distanz</span>
-              <strong class="param-val">≤ {{ settings.catchRadiusMeters }} m</strong>
+              <strong class="param-val">&le; {{ settings.catchRadiusMeters }} m</strong>
+            </div>
+            <div class="param-tile">
+              <span class="param-label">Mister-X Joker</span>
+              <strong class="param-val">{{ settings.jokersEnabled !== false ? 'Aktiv' : 'Aus' }}</strong>
             </div>
           </div>
 
@@ -320,6 +324,22 @@
                 <option value="">Zufällige Zulosung beim Start</option>
                 <option *ngFor="let p of players" [value]="p.id">{{ p.name }} {{ p.id === playerId ? '(Du)' : '' }}</option>
               </select>
+            </div>
+
+            <!-- Mister X Jokers Toggle -->
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>Mister-X Joker (Drops &amp; 250m)</span>
+                <strong>{{ settings.jokersEnabled !== false ? 'Aktiviert' : 'Deaktiviert' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="settings.jokersEnabled !== false" (click)="settings.jokersEnabled = true; broadcastSettings()">
+                  Aktiv (Empfohlen)
+                </button>
+                <button [class.active]="settings.jokersEnabled === false" (click)="settings.jokersEnabled = false; broadcastSettings()">
+                  Klassisch (Ohne)
+                </button>
+              </div>
             </div>
           </ng-container>
         </div>
@@ -484,11 +504,27 @@
           </svg>
         </button>
 
+        <!-- Mister X Joker Arsenal Button (Mister X Only) -->
+        <button
+          class="hud-btn hud-joker-btn"
+          *ngIf="myRole === 'MISTER_X' && settings.jokersEnabled !== false"
+          [class.active]="jokerDrawerOpen || armedPingJoker !== null || isJammerActive()"
+          (click)="toggleJokerDrawer()"
+          title="Joker-Arsenal (Sammeln & Einsetzen)"
+          aria-label="Joker-Arsenal öffnen"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+          </svg>
+          <span class="hud-badge joker-count-badge" *ngIf="getTotalJokerCount() > 0">{{ getTotalJokerCount() }}</span>
+        </button>
+
         <!-- Detective Tactical Sketch Button (Detective-Only) -->
         <button
           class="hud-btn hud-tactic-btn"
           *ngIf="myRole === 'DETECTIVE'"
           [class.active]="tacticalBarOpen"
+          [class.is-jammed]="isJammerActive()"
           (click)="toggleTacticalBar()"
           title="Taktik-Karte zeichnen (nur für Detektive sichtbar)"
           aria-label="Taktik-Karte zeichnen"
@@ -570,7 +606,10 @@
     </div>
 
     <!-- MAIN LEAFLET MAP -->
-    <div class="game-map-container" [class.is-drawing-mode]="myRole === 'DETECTIVE' && activeTacticalTool !== 'NONE'">
+    <div
+      class="game-map-container"
+      [class.is-drawing-mode]="(myRole === 'DETECTIVE' && activeTacticalTool !== 'NONE') || (myRole === 'MISTER_X' && pickingDecoyLocation)"
+    >
       <div #mapContainer class="leaflet-game-map"></div>
     </div>
 
@@ -595,6 +634,160 @@
           <line x1="12" y1="17" x2="12.01" y2="17" />
         </svg>
         <span>AUSSERHALB DER EINSATZZONE — BITTE ZURÜCKKEHREN</span>
+      </div>
+
+      <!-- DETECTIVE JAMMER DISRUPTION BANNER -->
+      <div class="jammer-alert-banner" *ngIf="myRole === 'DETECTIVE' && isJammerActive()">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+        </svg>
+        <span>RADAR-STÖRUNG DURCH MISTER X — TEAM &amp; TAKTIK BLOCKIERT ({{ jammerRemainingSeconds }}s)</span>
+      </div>
+
+      <!-- MISTER X DECOY PICKING BANNER -->
+      <div class="decoy-pick-banner" *ngIf="myRole === 'MISTER_X' && pickingDecoyLocation">
+        <div class="decoy-pick-info">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="3" />
+            <line x1="12" y1="2" x2="12" y2="5" />
+            <line x1="12" y1="19" x2="12" y2="22" />
+            <line x1="2" y1="12" x2="5" y2="12" />
+            <line x1="19" y1="12" x2="22" y2="12" />
+          </svg>
+          <span>Tippe auf die Karte, um den Phantom-Ping zu setzen</span>
+        </div>
+        <div class="decoy-pick-actions">
+          <button type="button" class="decoy-btn-rand" (click)="placeRandomDecoy()">Zufällig</button>
+          <button type="button" class="decoy-btn-cancel" (click)="cancelDecoyPlacement()">Abbrechen</button>
+        </div>
+      </div>
+
+      <!-- MISTER X JOKER ARSENAL DOCK -->
+      <div class="joker-dock" *ngIf="myRole === 'MISTER_X' && settings.jokersEnabled !== false && jokerDrawerOpen">
+        <div class="joker-dock-header">
+          <div class="joker-title-group">
+            <span class="joker-live-tag">MISTER X • JOKER</span>
+            <span class="joker-inv-count">{{ getTotalJokerCount() }} / {{ MAX_JOKER_INVENTORY }} Inventar</span>
+          </div>
+          <button type="button" class="tactical-mini-btn close-btn" (click)="toggleJokerDrawer()" aria-label="Joker-Menü schliessen">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- 250m Walking Bonus Progress -->
+        <div class="joker-walk-progress">
+          <div class="walk-prog-labels">
+            <span>Lauf-Bonus (alle {{ JOKER_DISTANCE_STEP_METERS }}m ein Zufalls-Joker)</span>
+            <strong>{{ jokerDistanceProgress | number:'1.0-0' }} / {{ JOKER_DISTANCE_STEP_METERS }} m</strong>
+          </div>
+          <div class="walk-prog-track">
+            <div class="walk-prog-fill" [style.width.%]="(jokerDistanceProgress / JOKER_DISTANCE_STEP_METERS) * 100"></div>
+          </div>
+        </div>
+
+        <!-- Active/Armed Status Strip -->
+        <div class="joker-armed-strip" *ngIf="armedPingJoker || isJammerActive()">
+          <span *ngIf="armedPingJoker === 'BLACKOUT'">Scharf: Blackout blockiert nächsten Ping</span>
+          <span *ngIf="armedPingJoker === 'DECOY'">Scharf: Phantom-Ping an Köder-Position</span>
+          <span *ngIf="isJammerActive()">Aktiv: Störsender ({{ jammerRemainingSeconds }}s)</span>
+        </div>
+
+        <div class="joker-cards-grid">
+          <!-- 1. BLACKOUT -->
+          <button
+            type="button"
+            class="joker-card"
+            [class.is-empty]="jokerInventory.BLACKOUT === 0"
+            [class.is-armed]="armedPingJoker === 'BLACKOUT'"
+            (click)="useJoker('BLACKOUT')"
+          >
+            <div class="joker-card-top">
+              <span class="joker-card-icon is-purple">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                </svg>
+              </span>
+              <span class="joker-qty">x{{ jokerInventory.BLACKOUT }}</span>
+            </div>
+            <strong>Blackout</strong>
+            <small>Nächster Ping entfällt</small>
+          </button>
+
+          <!-- 2. DECOY (PHANTOM-PING) -->
+          <button
+            type="button"
+            class="joker-card"
+            [class.is-empty]="jokerInventory.DECOY === 0"
+            [class.is-armed]="armedPingJoker === 'DECOY'"
+            (click)="useJoker('DECOY')"
+          >
+            <div class="joker-card-top">
+              <span class="joker-card-icon is-amber">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="12" r="3" />
+                  <line x1="12" y1="2" x2="12" y2="5" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                  <line x1="2" y1="12" x2="5" y2="12" />
+                  <line x1="19" y1="12" x2="22" y2="12" />
+                </svg>
+              </span>
+              <span class="joker-qty">x{{ jokerInventory.DECOY }}</span>
+            </div>
+            <strong>Phantom-Ping</strong>
+            <small>Köder auf Karte setzen</small>
+          </button>
+
+          <!-- 3. JAMMER (STÖRSENDER) -->
+          <button
+            type="button"
+            class="joker-card"
+            [class.is-empty]="jokerInventory.JAMMER === 0"
+            [class.is-armed]="isJammerActive()"
+            (click)="useJoker('JAMMER')"
+          >
+            <div class="joker-card-top">
+              <span class="joker-card-icon is-red">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+              </span>
+              <span class="joker-qty">x{{ jokerInventory.JAMMER }}</span>
+            </div>
+            <strong>Störsender</strong>
+            <small>45s Team-Radar stören</small>
+          </button>
+
+          <!-- 4. DELAY (+60s AUFSCHUB) -->
+          <button
+            type="button"
+            class="joker-card"
+            [class.is-empty]="jokerInventory.DELAY === 0"
+            (click)="useJoker('DELAY')"
+          >
+            <div class="joker-card-top">
+              <span class="joker-card-icon is-cyan">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <polyline points="12 7 12 12 15.5 14" />
+                </svg>
+              </span>
+              <span class="joker-qty">x{{ jokerInventory.DELAY }}</span>
+            </div>
+            <strong>+60s Aufschub</strong>
+            <small>Ping-Timer verlängern</small>
+          </button>
+        </div>
+
+        <p class="joker-dock-tip">
+          Sammle goldene Drops auf der Karte (ca. 28m) oder laufe 250m für neue Joker.
+        </p>
       </div>
 
       <!-- DETECTIVE TACTICAL DRAWING PALETTE (Thumb-accessible on mobile, hidden from Mister X) -->
@@ -790,12 +983,15 @@
           <div class="ping-info-row" *ngIf="lastPing" (click)="centerOnLastPing()" title="Zum letzten Ping springen">
             <span class="ping-badge">PING #{{ lastPing.pingNumber }}</span>
             <span class="ping-time">{{ pings.length }} {{ pings.length === 1 ? 'Ortung' : 'Ortungen' }}</span>
-            <span class="ping-dist" *ngIf="distanceToMisterX !== null">
+            <span class="ping-dist" *ngIf="distanceToMisterX !== null && !isJammerActive()">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="3 11 22 2 13 21 11 13 3 11" />
               </svg>
               <strong>{{ distanceToMisterX }} m</strong>
               <span class="dir-tag" *ngIf="getDirectionToMisterX()">{{ getDirectionToMisterX() }}</span>
+            </span>
+            <span class="ping-dist is-jammed-text" *ngIf="isJammerActive()">
+              <strong>GESTÖRT ({{ jammerRemainingSeconds }}s)</strong>
             </span>
           </div>
           <div class="ping-info-row empty" *ngIf="!lastPing">
@@ -804,7 +1000,7 @@
               <path d="M16.24 7.76a6 6 0 0 1 0 8.49" />
               <path d="M7.76 16.24a6 6 0 0 1 0-8.49" />
             </svg>
-            <span>Warte auf erste Radar-Ortung von Mister X...</span>
+            <span>{{ isJammerActive() ? 'Radar gestört (' + jammerRemainingSeconds + 's)...' : 'Warte auf erste Radar-Ortung von Mister X...' }}</span>
           </div>
         </ng-container>
 
@@ -815,8 +1011,10 @@
               <span class="stealth-dot"></span>
               {{ nextPingInSeconds <= 15 ? 'ORTUNG STEHT BEVOR' : 'TARNUNG AKTIV' }}
             </span>
-            <span class="misterx-hint">
-              {{ nextPingInSeconds <= 15 ? 'Standort wird in Kürze übermittelt.' : 'Halte Abstand zu allen Detektiven.' }}
+            <span class="misterx-hint" *ngIf="armedPingJoker === 'BLACKOUT'">Blackout scharf — nächster Ping fällt aus.</span>
+            <span class="misterx-hint" *ngIf="armedPingJoker === 'DECOY'">Phantom-Ping scharf — Köder wird gesendet.</span>
+            <span class="misterx-hint" *ngIf="!armedPingJoker">
+              {{ nextPingInSeconds <= 15 ? 'Standort wird in Kürze übermittelt.' : 'Sammle Drops oder laufe 250m für Joker.' }}
             </span>
           </div>
         </ng-container>
@@ -846,9 +1044,23 @@
         <!-- Compact Tactical Controls / Simulator Bar -->
         <div class="sim-toggle-row">
           <button
+            class="sim-btn joker-quick-btn"
+            *ngIf="myRole === 'MISTER_X' && settings.jokersEnabled !== false"
+            [class.active]="jokerDrawerOpen || armedPingJoker !== null"
+            (click)="toggleJokerDrawer()"
+            title="Joker-Arsenal öffnen"
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            <span>Joker ({{ getTotalJokerCount() }}/5)</span>
+          </button>
+
+          <button
             class="sim-btn going-quick-btn"
             *ngIf="myRole === 'DETECTIVE'"
             [class.active]="activeTacticalTool === 'GOING'"
+            [disabled]="isJammerActive()"
             (click)="activateGoingQuickTool()"
             title="Zielpunkt markieren: Dort gehe ich hin"
           >
@@ -862,6 +1074,7 @@
             class="sim-btn tactic-open-btn"
             *ngIf="myRole === 'DETECTIVE'"
             [class.active]="tacticalBarOpen"
+            [disabled]="isJammerActive()"
             (click)="toggleTacticalBar()"
           >
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -975,6 +1188,17 @@
               <span>Halte mindestens {{ settings.catchRadiusMeters }} Meter Abstand zu jedem Detektiv.</span>
             </div>
           </div>
+          <div class="briefing-item" *ngIf="myRole === 'MISTER_X' && settings.jokersEnabled !== false">
+            <div class="briefing-icon">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+            </div>
+            <div class="briefing-text">
+              <strong>Joker verdienen &amp; nutzen</strong>
+              <span>Sammle goldene Drops auf der Karte oder laufe 250m f&uuml;r Blackout, Phantom-Ping, St&ouml;rsender &amp; Aufschub.</span>
+            </div>
+          </div>
 
           <div class="briefing-item" *ngIf="myRole !== 'MISTER_X'">
             <div class="briefing-icon">
@@ -998,7 +1222,7 @@
             </div>
             <div class="briefing-text">
               <strong>Zugriffsdistanz</strong>
-              <span>Ab ≤ {{ settings.catchRadiusMeters }} Meter Distanz wird der Zugriff-Button freigeschaltet.</span>
+              <span>Ab &le; {{ settings.catchRadiusMeters }} Meter Distanz wird der Zugriff-Button freigeschaltet.</span>
             </div>
           </div>
         </div>
@@ -1024,14 +1248,14 @@
         </div>
         <h2 class="catch-title">ZIELPERSON IN REICHWEITE</h2>
         <div class="catch-distance-box">
-          <span class="dist-num">{{ distanceToMisterX !== null ? distanceToMisterX : '≤' + settings.catchRadiusMeters }}</span>
+          <span class="dist-num">{{ distanceToMisterX !== null ? distanceToMisterX : '&le;' + settings.catchRadiusMeters }}</span>
           <span class="dist-unit">METER DISTANZ</span>
         </div>
         <p class="catch-desc">
-          Mister X befindet sich in unmittelbarer Nähe. Jetzt Zugriff bestätigen, um die Runde zu beenden.
+          Mister X befindet sich in unmittelbarer N&auml;he. Jetzt Zugriff best&auml;tigen, um die Runde zu beenden.
         </p>
         <button class="mx-btn btn-primary btn-large catch-confirm-btn" (click)="catchMisterX()">
-          <span>JETZT ZUGRIFF AUSFÜHREN</span>
+          <span>JETZT ZUGRIFF AUSF&Uuml;HREN</span>
         </button>
         <button class="catch-dismiss-btn" (click)="dismissCatchModal()">
           Karte weiter betrachten
@@ -1065,18 +1289,25 @@
           <span>Noch keine Ortungen verzeichnet</span>
           <small>Mister X sendet alle {{ settings.pingIntervalSeconds / 60 }} Min. ein Standort-Signal.</small>
         </div>
-        <div class="ping-item" *ngFor="let p of pings" (click)="centerOnPing(p)">
+        <div
+          class="ping-item"
+          *ngFor="let p of pings"
+          [class.is-suppressed]="p.suppressed"
+          (click)="!p.suppressed && centerOnPing(p)"
+        >
           <span class="ping-num">#{{ p.pingNumber }}</span>
           <div class="ping-details">
             <strong>{{ p.timestamp | date:'HH:mm:ss' }} Uhr</strong>
-            <span class="ping-coords">{{ p.lat | number:'1.4-4' }}, {{ p.lng | number:'1.4-4' }}</span>
+            <span class="ping-coords" *ngIf="!p.suppressed">{{ p.lat | number:'1.4-4' }}, {{ p.lng | number:'1.4-4' }}</span>
+            <span class="ping-coords is-blackout-label" *ngIf="p.suppressed">BLACKOUT — Ortung blockiert</span>
           </div>
-          <span class="ping-action-badge">
+          <span class="ping-action-badge" *ngIf="!p.suppressed">
             <span>Zeigen</span>
             <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="9 18 15 12 9 6" />
             </svg>
           </span>
+          <span class="ping-blackout-badge" *ngIf="p.suppressed">BLOCKIERT</span>
         </div>
       </div>
     </div>
