@@ -141,6 +141,33 @@
         </div>
       </div>
 
+      <div class="pwa-install-box" *ngIf="!isStandaloneApp && (showPwaInstallBanner || isIosInstallEligible)">
+        <button type="button" class="mx-btn btn-pwa-install btn-full" (click)="installPwa()">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="2" width="12" height="20" rx="2" ry="2" />
+            <line x1="12" y1="18" x2="12.01" y2="18" />
+          </svg>
+          <span>Als App auf Handy installieren</span>
+        </button>
+
+        <div class="ios-install-guide" *ngIf="showIosInstallHelp">
+          <div class="ios-guide-top">
+            <strong>iPhone / iPad Installation</strong>
+            <button type="button" class="ios-guide-close" (click)="showIosInstallHelp = false" aria-label="Schliessen">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <ol>
+            <li>In Safari unten auf das <strong>Teilen</strong>-Symbol tippen.</li>
+            <li><strong>Zum Home-Bildschirm</strong> ausw&auml;hlen.</li>
+            <li>Oben rechts auf <strong>Hinzuf&uuml;gen</strong> tippen.</li>
+          </ol>
+        </div>
+      </div>
+
       <div class="back-link">
         <a routerLink="/">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -239,7 +266,7 @@
               <line x1="2" y1="12" x2="5" y2="12" />
               <line x1="19" y1="12" x2="22" y2="12" />
             </svg>
-            <h3>Einsatzgebiet & Parameter</h3>
+            <h3>Einsatzgebiet &amp; Parameter</h3>
           </div>
           <p class="hint-text">
             {{ isHost ? 'Tippe auf die Karte oder verschiebe die Zielmarkierung, um das Zentrum zu setzen.' : 'Der Host konfiguriert aktuell den Einsatzbereich.' }}
@@ -284,41 +311,105 @@
           <div class="guest-params-grid" *ngIf="!isHost">
             <div class="param-tile">
               <span class="param-label">Zonen-Radius</span>
-              <strong class="param-val">{{ settings.radiusMeters >= 1000 ? (settings.radiusMeters / 1000) + ' km' : settings.radiusMeters + ' m' }}</strong>
+              <strong class="param-val">{{ formatRadius(settings.radiusMeters) }}</strong>
             </div>
             <div class="param-tile">
               <span class="param-label">Ping-Intervall</span>
-              <strong class="param-val">{{ settings.pingIntervalSeconds / 60 }} Min.</strong>
+              <strong class="param-val">{{ settings.pingIntervalSeconds / 60 }} Min. ({{ settings.pingMode === 'SECTOR' ? 'Sektor-Mix' : 'Exakt' }})</strong>
             </div>
             <div class="param-tile">
-              <span class="param-label">Fang-Distanz</span>
-              <strong class="param-val">&le; {{ settings.catchRadiusMeters }} m</strong>
+              <span class="param-label">Runden-Dauer</span>
+              <strong class="param-val">{{ settings.gameDurationMinutes > 0 ? settings.gameDurationMinutes + ' Min.' : 'Ohne Limit' }}</strong>
+            </div>
+            <div class="param-tile">
+              <span class="param-label">Schrumpf-Zone</span>
+              <strong class="param-val">{{ settings.shrinkingZoneEnabled ? 'Aktiv (ab Ping 3)' : 'Aus' }}</strong>
+            </div>
+            <div class="param-tile">
+              <span class="param-label">Lobby-Modus</span>
+              <strong class="param-val">{{ settings.isTestLobby ? 'Test-Lobby' : 'Echt-Spiel' }}</strong>
             </div>
             <div class="param-tile">
               <span class="param-label">Mister-X Joker</span>
-              <strong class="param-val">{{ settings.jokersEnabled !== false ? 'Aktiv' : 'Aus' }}</strong>
+              <strong class="param-val">
+                {{ settings.jokersEnabled !== false ? (getJokerScaling().dropChancePct + '% · max. ' + getJokerScaling().maxDrops) : 'Aus' }}
+              </strong>
+            </div>
+            <div class="param-tile">
+              <span class="param-label">&Ouml;V-Tickets</span>
+              <strong class="param-val">{{ (settings.transitTicketsMax || 0) > 0 ? settings.transitTicketsMax + ' Tickets' : 'Aus' }}</strong>
+            </div>
+            <div class="param-tile">
+              <span class="param-label">Detektiv-Gadgets</span>
+              <strong class="param-val">{{ settings.detectiveGadgetsEnabled !== false ? 'Aktiv' : 'Aus' }}</strong>
             </div>
           </div>
 
           <!-- Host Controls -->
           <ng-container *ngIf="isHost">
-            <!-- Radius Selector -->
+            <!-- Lobby Mode Selector -->
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>Lobby-Modus</span>
+                <strong>{{ settings.isTestLobby ? 'Test-Lobby (Simulator)' : 'Echt-Spiel (GPS)' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="!settings.isTestLobby" (click)="setTestLobbyMode(false)">
+                  Echt-Spiel (GPS)
+                </button>
+                <button [class.active]="!!settings.isTestLobby" (click)="setTestLobbyMode(true)">
+                  Test-Lobby (Simulator)
+                </button>
+              </div>
+              <p class="setting-subhint">
+                {{ settings.isTestLobby ? 'GPS-Simulator &amp; Sofort-Ping sind im Spiel verfügbar.' : 'Reines Outdoor-Spiel ohne Test-Tools.' }}
+              </p>
+            </div>
+
+            <!-- Radius Slider + Quick Presets -->
             <div class="setting-item">
               <div class="setting-label-row">
                 <span>Umkreis-Radius</span>
-                <strong>{{ settings.radiusMeters >= 1000 ? (settings.radiusMeters / 1000) + ' km' : settings.radiusMeters + ' m' }}</strong>
+                <strong>{{ formatRadius(settings.radiusMeters) }}</strong>
+              </div>
+              <div class="radius-slider-wrap">
+                <span class="slider-bound">200 m</span>
+                <input
+                  type="range"
+                  class="mx-range-slider"
+                  min="200"
+                  max="5000"
+                  step="50"
+                  [value]="settings.radiusMeters"
+                  (input)="onRadiusSliderChange($any($event.target).value)"
+                  aria-label="Umkreis-Radius einstellen"
+                />
+                <span class="slider-bound">5 km</span>
               </div>
               <div class="preset-buttons">
                 <button [class.active]="settings.radiusMeters === 300" (click)="updateRadius(300)">300 m</button>
-                <button [class.active]="settings.radiusMeters === 500" (click)="updateRadius(500)">500 m</button>
                 <button [class.active]="settings.radiusMeters === 800" (click)="updateRadius(800)">800 m</button>
-                <button [class.active]="settings.radiusMeters === 1200" (click)="updateRadius(1200)">1.2 km</button>
-                <button [class.active]="settings.radiusMeters === 2000" (click)="updateRadius(2000)">2.0 km</button>
+                <button [class.active]="settings.radiusMeters === 1500" (click)="updateRadius(1500)">1.5 km</button>
                 <button [class.active]="settings.radiusMeters === 3000" (click)="updateRadius(3000)">3.0 km</button>
               </div>
             </div>
 
-            <!-- Ping Interval Selector -->
+            <!-- Shrinking Zone Toggle -->
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>Schrumpfende Zone</span>
+                <strong>{{ settings.shrinkingZoneEnabled ? 'Aktiv (ab Ping #3)' : 'Statisch' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="!settings.shrinkingZoneEnabled" (click)="setShrinkingZone(false)">Statisch</button>
+                <button [class.active]="!!settings.shrinkingZoneEnabled" (click)="setShrinkingZone(true)">Zone schrumpft</button>
+              </div>
+              <p class="setting-subhint" *ngIf="settings.shrinkingZoneEnabled">
+                Ab Ping #3 schrumpft das Spielfeld schrittweise um 12% bis auf min. 35% des Startradius.
+              </p>
+            </div>
+
+            <!-- Ping Interval & Ping Mode -->
             <div class="setting-item">
               <div class="setting-label-row">
                 <span>Radar-Ping Intervall</span>
@@ -329,6 +420,34 @@
                 <button [class.active]="settings.pingIntervalSeconds === 120" (click)="updatePingInterval(120)">2 Min</button>
                 <button [class.active]="settings.pingIntervalSeconds === 180" (click)="updatePingInterval(180)">3 Min</button>
                 <button [class.active]="settings.pingIntervalSeconds === 300" (click)="updatePingInterval(300)">5 Min</button>
+              </div>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>Ping-Genauigkeit</span>
+                <strong>{{ settings.pingMode === 'SECTOR' ? 'Sektor-Mix' : 'Immer Exakt' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="settings.pingMode !== 'SECTOR'" (click)="setPingMode('EXACT')">Immer Exakt</button>
+                <button [class.active]="settings.pingMode === 'SECTOR'" (click)="setPingMode('SECTOR')">Sektor-Mix (Jeder 2.)</button>
+              </div>
+              <p class="setting-subhint" *ngIf="settings.pingMode === 'SECTOR'">
+                Jeder 2. Ping zeigt nur einen ungef&auml;hren Suchkreis (~22% des Radius) statt exakter Koordinaten.
+              </p>
+            </div>
+
+            <!-- Round Duration -->
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>Runden-Timer (Flucht-Zeit)</span>
+                <strong>{{ settings.gameDurationMinutes > 0 ? settings.gameDurationMinutes + ' Min.' : 'Ohne Limit' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="settings.gameDurationMinutes === 0" (click)="updateDuration(0)">Ohne Limit</button>
+                <button [class.active]="settings.gameDurationMinutes === 30" (click)="updateDuration(30)">30 Min</button>
+                <button [class.active]="settings.gameDurationMinutes === 45" (click)="updateDuration(45)">45 Min</button>
+                <button [class.active]="settings.gameDurationMinutes === 60" (click)="updateDuration(60)">60 Min</button>
               </div>
             </div>
 
@@ -347,8 +466,8 @@
             <!-- Mister X Jokers Toggle -->
             <div class="setting-item">
               <div class="setting-label-row">
-                <span>Mister-X Joker (Drops &amp; 600m)</span>
-                <strong>{{ settings.jokersEnabled !== false ? 'Aktiviert' : 'Deaktiviert' }}</strong>
+                <span>Mister-X Joker</span>
+                <strong>{{ settings.jokersEnabled !== false ? getJokerScaling().rarityLabel : 'Deaktiviert' }}</strong>
               </div>
               <div class="preset-buttons">
                 <button [class.active]="settings.jokersEnabled !== false" (click)="settings.jokersEnabled = true; broadcastSettings()">
@@ -356,6 +475,38 @@
                 </button>
                 <button [class.active]="settings.jokersEnabled === false" (click)="settings.jokersEnabled = false; broadcastSettings()">
                   Klassisch (Ohne)
+                </button>
+              </div>
+              <p class="setting-subhint" *ngIf="settings.jokersEnabled !== false">
+                Skaliert mit Radius ({{ formatRadius(settings.radiusMeters) }}):
+                max. {{ getJokerScaling().maxDrops }} Drop(s) · {{ getJokerScaling().dropChancePct }}% Spawn-Chance · alle {{ jokerWalkStepMeters }} m Lauf-Bonus.
+              </p>
+            </div>
+
+            <!-- ÖV-Tickets & Detective Gadgets -->
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>&Ouml;V-Tickets (Stadt-Runden)</span>
+                <strong>{{ (settings.transitTicketsMax || 0) > 0 ? settings.transitTicketsMax + ' Tickets' : 'Aus' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="(settings.transitTicketsMax || 0) === 0" (click)="updateTransitTickets(0)">Aus</button>
+                <button [class.active]="settings.transitTicketsMax === 2" (click)="updateTransitTickets(2)">2 Tickets</button>
+                <button [class.active]="settings.transitTicketsMax === 3" (click)="updateTransitTickets(3)">3 Tickets</button>
+              </div>
+            </div>
+
+            <div class="setting-item">
+              <div class="setting-label-row">
+                <span>Detektiv Team-Gadgets</span>
+                <strong>{{ settings.detectiveGadgetsEnabled !== false ? 'Aktiv' : 'Aus' }}</strong>
+              </div>
+              <div class="preset-buttons">
+                <button [class.active]="settings.detectiveGadgetsEnabled !== false" (click)="settings.detectiveGadgetsEnabled = true; broadcastSettings()">
+                  Aktiv (Peilung &amp; Boost)
+                </button>
+                <button [class.active]="settings.detectiveGadgetsEnabled === false" (click)="settings.detectiveGadgetsEnabled = false; broadcastSettings()">
+                  Aus
                 </button>
               </div>
             </div>
@@ -468,7 +619,13 @@
             <span class="hud-test-pill" *ngIf="settings.isTestLobby">TEST</span>
           </strong>
           <span class="role-sub" [title]="buildInfo.displayFull">
-            {{ myRole === 'MISTER_X' ? 'Tarnmodus' : 'Verfolgung' }} &middot; {{ buildInfo.buildNumber !== 'local' ? buildInfo.buildNumber : buildInfo.commit }}
+            <ng-container *ngIf="settings.gameDurationMinutes > 0 && gameEndsAtTimestamp > 0">
+              Rest: {{ formatElapsedSeconds(roundRemainingSeconds) }} &middot;
+            </ng-container>
+            <ng-container *ngIf="settings.shrinkingZoneEnabled">
+              Zone {{ formatRadius(settings.radiusMeters) }} &middot;
+            </ng-container>
+            {{ buildInfo.buildNumber !== 'local' ? buildInfo.buildNumber : buildInfo.commit }}
           </span>
         </div>
       </div>
@@ -533,13 +690,47 @@
           *ngIf="myRole === 'MISTER_X' && settings.jokersEnabled !== false"
           [class.active]="jokerDrawerOpen || armedPingJoker !== null || isJammerActive()"
           (click)="toggleJokerDrawer()"
-          title="Joker-Arsenal (Sammeln & Einsetzen)"
+          title="Joker-Arsenal (Sammeln &amp; Einsetzen)"
           aria-label="Joker-Arsenal öffnen"
         >
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
           </svg>
           <span class="hud-badge joker-count-badge" *ngIf="getTotalJokerCount() > 0">{{ getTotalJokerCount() }}</span>
+        </button>
+
+        <!-- Detective Quick-Radio Button (Detective-Only) -->
+        <button
+          class="hud-btn hud-radio-btn"
+          *ngIf="myRole === 'DETECTIVE'"
+          [class.active]="showRadioPopover"
+          (click)="toggleRadioPopover()"
+          title="Schnell-Funkspruch an alle Detektive"
+          aria-label="Schnell-Funkspruch"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9" />
+            <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5" />
+            <circle cx="12" cy="12" r="2" />
+            <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5" />
+            <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19" />
+          </svg>
+          <span class="hud-badge" *ngIf="radioMessages.length > 0">{{ radioMessages.length }}</span>
+        </button>
+
+        <!-- Detective Gadgets Button (Detective-Only) -->
+        <button
+          class="hud-btn hud-gadget-btn"
+          *ngIf="myRole === 'DETECTIVE' && settings.detectiveGadgetsEnabled !== false"
+          [class.active]="detectiveGadgetDrawerOpen"
+          (click)="toggleDetectiveGadgetDrawer()"
+          title="Detektiv Team-Gadgets"
+          aria-label="Detektiv Team-Gadgets"
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 19 21 12 17 5 21 12 2" />
+          </svg>
+          <span class="hud-badge gadget-count-badge" *ngIf="getTotalDetectiveGadgetCount() > 0">{{ getTotalDetectiveGadgetCount() }}</span>
         </button>
 
         <!-- Detective Tactical Sketch Button (Detective-Only) -->
@@ -667,6 +858,93 @@
         <span>RADAR-STÖRUNG DURCH MISTER X — TEAM &amp; TAKTIK BLOCKIERT ({{ jammerRemainingSeconds }}s)</span>
       </div>
 
+      <!-- DETECTIVE LIVE RADIO BANNER (Detective-Only) -->
+      <div class="radio-live-banner" *ngIf="myRole === 'DETECTIVE' && latestRadioBanner" (click)="latestRadioBanner = null">
+        <div class="radio-live-badge">FUNK &middot; {{ latestRadioBanner.senderName }}</div>
+        <span class="radio-live-text">{{ latestRadioBanner.text }}</span>
+      </div>
+
+      <!-- DETECTIVE QUICK-RADIO POPOVER (Detective-Only) -->
+      <div class="radio-dock" *ngIf="myRole === 'DETECTIVE' && showRadioPopover">
+        <div class="radio-dock-header">
+          <span class="radio-live-tag">TEAM-FUNK &bull; NUR DETEKTIVE</span>
+          <button type="button" class="tactical-mini-btn close-btn" (click)="toggleRadioPopover()" aria-label="Funk schliessen">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="radio-presets-grid">
+          <button type="button" class="radio-preset-btn" *ngFor="let msg of quickRadioPresets" (click)="sendDetectiveRadio(msg)">
+            {{ msg }}
+          </button>
+        </div>
+        <div class="radio-history-list" *ngIf="radioMessages.length > 0">
+          <div class="radio-history-item" *ngFor="let r of radioMessages | slice:0:3">
+            <strong>{{ r.senderName }}:</strong>
+            <span>{{ r.text }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- DETECTIVE TEAM-GADGETS DOCK (Detective-Only) -->
+      <div class="gadget-dock" *ngIf="myRole === 'DETECTIVE' && settings.detectiveGadgetsEnabled !== false && detectiveGadgetDrawerOpen">
+        <div class="gadget-dock-header">
+          <div class="gadget-title-group">
+            <span class="gadget-live-tag">DETEKTIVE &bull; TEAM-GADGETS</span>
+            <span class="gadget-inv-count">{{ getTotalDetectiveGadgetCount() }} / {{ MAX_DETECTIVE_GADGETS }}</span>
+          </div>
+          <button type="button" class="tactical-mini-btn close-btn" (click)="toggleDetectiveGadgetDrawer()" aria-label="Gadgets schliessen">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="gadget-cards-grid">
+          <button
+            type="button"
+            class="gadget-card"
+            [class.is-empty]="detectiveGadgetInventory.SCAN === 0"
+            (click)="useDetectiveGadget('SCAN')"
+          >
+            <div class="gadget-card-top">
+              <span class="gadget-card-icon">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <circle cx="12" cy="12" r="3" />
+                  <line x1="12" y1="2" x2="12" y2="5" />
+                  <line x1="12" y1="19" x2="12" y2="22" />
+                </svg>
+              </span>
+              <span class="gadget-qty">x{{ detectiveGadgetInventory.SCAN }}</span>
+            </div>
+            <strong>Radar-Peilung</strong>
+            <small>Richtung &amp; Nah/Fern-Check (&le;250m)</small>
+          </button>
+
+          <button
+            type="button"
+            class="gadget-card"
+            [class.is-empty]="detectiveGadgetInventory.SPEED_PING === 0"
+            (click)="useDetectiveGadget('SPEED_PING')"
+          >
+            <div class="gadget-card-top">
+              <span class="gadget-card-icon">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+              </span>
+              <span class="gadget-qty">x{{ detectiveGadgetInventory.SPEED_PING }}</span>
+            </div>
+            <strong>F&auml;hrten-Boost</strong>
+            <small>N&auml;chsten Ping um -30s vorziehen</small>
+          </button>
+        </div>
+        <p class="gadget-dock-tip">Sammle blaue Drops auf der Karte (ca. 28m) f&uuml;r Team-Gadgets.</p>
+      </div>
+
       <!-- MISTER X DECOY PICKING BANNER -->
       <div class="decoy-pick-banner" *ngIf="myRole === 'MISTER_X' && pickingDecoyLocation">
         <div class="decoy-pick-info">
@@ -704,11 +982,11 @@
         <!-- 250m Walking Bonus Progress -->
         <div class="joker-walk-progress">
           <div class="walk-prog-labels">
-            <span>Lauf-Bonus (alle {{ JOKER_DISTANCE_STEP_METERS }}m ein Zufalls-Joker)</span>
-            <strong>{{ jokerDistanceProgress | number:'1.0-0' }} / {{ JOKER_DISTANCE_STEP_METERS }} m</strong>
+            <span>Lauf-Bonus (alle {{ jokerWalkStepMeters }}m ein Zufalls-Joker)</span>
+            <strong>{{ jokerDistanceProgress | number:'1.0-0' }} / {{ jokerWalkStepMeters }} m</strong>
           </div>
           <div class="walk-prog-track">
-            <div class="walk-prog-fill" [style.width.%]="(jokerDistanceProgress / JOKER_DISTANCE_STEP_METERS) * 100"></div>
+            <div class="walk-prog-fill" [style.width.%]="(jokerDistanceProgress / jokerWalkStepMeters) * 100"></div>
           </div>
         </div>
 
@@ -809,7 +1087,7 @@
         </div>
 
         <p class="joker-dock-tip">
-          Sammle goldene Drops auf der Karte (ca. 28m) oder laufe {{ JOKER_DISTANCE_STEP_METERS }}m für neue Joker.
+          Sammle goldene Drops auf der Karte (ca. 28m) oder laufe {{ jokerWalkStepMeters }}m für neue Joker.
         </p>
       </div>
 
@@ -1034,10 +1312,11 @@
               <span class="stealth-dot"></span>
               {{ nextPingInSeconds <= 15 ? 'ORTUNG STEHT BEVOR' : 'TARNUNG AKTIV' }}
             </span>
-            <span class="misterx-hint" *ngIf="armedPingJoker === 'BLACKOUT'">Blackout scharf — nächster Ping fällt aus.</span>
-            <span class="misterx-hint" *ngIf="armedPingJoker === 'DECOY'">Phantom-Ping scharf — Köder wird gesendet.</span>
-            <span class="misterx-hint" *ngIf="!armedPingJoker">
-              {{ nextPingInSeconds <= 15 ? 'Standort wird in Kürze übermittelt.' : 'Sammle Drops oder laufe ' + JOKER_DISTANCE_STEP_METERS + 'm für Joker.' }}
+            <span class="misterx-hint" *ngIf="isTransitActive()">&Ouml;V-Fahrt aktiv ({{ transitRemainingSeconds }}s) &mdash; Detektive gewarnt.</span>
+            <span class="misterx-hint" *ngIf="!isTransitActive() && armedPingJoker === 'BLACKOUT'">Blackout scharf &mdash; n&auml;chster Ping f&auml;llt aus.</span>
+            <span class="misterx-hint" *ngIf="!isTransitActive() && armedPingJoker === 'DECOY'">Phantom-Ping scharf &mdash; K&ouml;der wird gesendet.</span>
+            <span class="misterx-hint" *ngIf="!isTransitActive() && !armedPingJoker">
+              {{ nextPingInSeconds <= 15 ? 'Standort wird in Kürze übermittelt.' : 'Sammle Drops oder laufe ' + jokerWalkStepMeters + 'm für Joker.' }}
             </span>
           </div>
         </ng-container>
@@ -1077,6 +1356,53 @@
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
             </svg>
             <span>Joker ({{ getTotalJokerCount() }}/5)</span>
+          </button>
+
+          <button
+            class="sim-btn transit-quick-btn"
+            *ngIf="myRole === 'MISTER_X' && (settings.transitTicketsMax || 0) > 0"
+            [class.active]="isTransitActive()"
+            [disabled]="getTransitTicketsRemaining() === 0 && !isTransitActive()"
+            (click)="useTransitTicket()"
+            title="ÖV-Ticket aktivieren (Tram / Bus / Bahn)"
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="3" width="16" height="14" rx="2" />
+              <line x1="4" y1="11" x2="20" y2="11" />
+              <line x1="8" y1="21" x2="10" y2="17" />
+              <line x1="16" y1="21" x2="14" y2="17" />
+            </svg>
+            <span>
+              {{ isTransitActive() ? 'ÖV (' + transitRemainingSeconds + 's)' : 'ÖV-Ticket (' + getTransitTicketsRemaining() + '/' + settings.transitTicketsMax + ')' }}
+            </span>
+          </button>
+
+          <button
+            class="sim-btn radio-quick-btn"
+            *ngIf="myRole === 'DETECTIVE'"
+            [class.active]="showRadioPopover"
+            (click)="toggleRadioPopover()"
+            title="Schnell-Funkspruch"
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9" />
+              <circle cx="12" cy="12" r="2" />
+              <path d="M19.1 4.9C23 8.8 23 15.1 19.1 19" />
+            </svg>
+            <span>Funk</span>
+          </button>
+
+          <button
+            class="sim-btn gadget-quick-btn"
+            *ngIf="myRole === 'DETECTIVE' && settings.detectiveGadgetsEnabled !== false"
+            [class.active]="detectiveGadgetDrawerOpen"
+            (click)="toggleDetectiveGadgetDrawer()"
+            title="Team-Gadgets öffnen"
+          >
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 19 21 12 17 5 21 12 2" />
+            </svg>
+            <span>Gadgets ({{ getTotalDetectiveGadgetCount() }})</span>
           </button>
 
           <button
@@ -1219,7 +1545,7 @@
             </div>
             <div class="briefing-text">
               <strong>Joker verdienen &amp; nutzen</strong>
-              <span>Sammle goldene Drops auf der Karte oder laufe {{ JOKER_DISTANCE_STEP_METERS }}m f&uuml;r Blackout, Phantom-Ping, St&ouml;rsender &amp; Aufschub.</span>
+              <span>Sammle goldene Drops auf der Karte oder laufe {{ jokerWalkStepMeters }}m f&uuml;r Blackout, Phantom-Ping, St&ouml;rsender &amp; Aufschub.</span>
             </div>
           </div>
 
@@ -1321,8 +1647,9 @@
           <span class="ping-num">#{{ p.pingNumber }}</span>
           <div class="ping-details">
             <strong>{{ p.timestamp | date:'HH:mm:ss' }} Uhr</strong>
-            <span class="ping-coords" *ngIf="!p.suppressed">{{ p.lat | number:'1.4-4' }}, {{ p.lng | number:'1.4-4' }}</span>
-            <span class="ping-coords is-blackout-label" *ngIf="p.suppressed">BLACKOUT — Ortung blockiert</span>
+            <span class="ping-coords" *ngIf="!p.suppressed && !p.sectorRadiusMeters">{{ p.lat | number:'1.4-4' }}, {{ p.lng | number:'1.4-4' }}</span>
+            <span class="ping-coords is-sector-label" *ngIf="!p.suppressed && p.sectorRadiusMeters">Sektor-Ortung (&plusmn;{{ p.sectorRadiusMeters }} m)</span>
+            <span class="ping-coords is-blackout-label" *ngIf="p.suppressed">BLACKOUT &mdash; Ortung blockiert</span>
           </div>
           <span class="ping-action-badge" *ngIf="!p.suppressed">
             <span>Zeigen</span>
@@ -1434,41 +1761,82 @@
       </div>
     </div>
 
-    <!-- GAME OVER / CAUGHT MODAL -->
-    <div class="modal-backdrop" *ngIf="gameStatus === 'CAUGHT'">
-      <div class="modal-card victory-card">
+    <!-- GAME OVER / CAUGHT OR ESCAPED MODAL -->
+    <div class="modal-backdrop" *ngIf="(gameStatus === 'CAUGHT' || gameStatus === 'ESCAPED') && !viewingReplayMap">
+      <div class="modal-card victory-card" [class.is-escaped]="gameStatus === 'ESCAPED'">
         <div class="victory-icon">
-          <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <svg *ngIf="gameStatus === 'CAUGHT'" viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
             <polyline points="22 4 12 14.01 9 11.01" />
           </svg>
+          <svg *ngIf="gameStatus === 'ESCAPED'" viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <polyline points="12 7 12 12 15 15" />
+          </svg>
         </div>
         <div class="modal-kicker">EINSATZ ABGESCHLOSSEN</div>
-        <h2>MISTER X GESTELLT</h2>
-        <p class="victory-sub">Erfolgreicher Zugriff durch <strong>{{ misterXCaughtBy }}</strong>.</p>
+        <h2>{{ gameStatus === 'ESCAPED' ? 'MISTER X ENTKOMMEN' : 'MISTER X GESTELLT' }}</h2>
+        <p class="victory-sub" *ngIf="gameStatus === 'CAUGHT'">Erfolgreicher Zugriff durch <strong>{{ misterXCaughtBy }}</strong>.</p>
+        <p class="victory-sub" *ngIf="gameStatus === 'ESCAPED'">Zeit abgelaufen &mdash; <strong>Mister X</strong> hat die Flucht erfolgreich &uuml;berstanden.</p>
 
-        <div class="game-stats-box">
+        <div class="game-stats-box game-stats-grid">
           <div class="stat-col">
-            <span class="stat-num">{{ pings.length }}</span>
+            <span class="stat-num">{{ formatElapsedSeconds(gameStatsSummary?.durationSeconds || roundElapsedSeconds) }}</span>
+            <span class="stat-lbl">DAUER</span>
+          </div>
+          <div class="stat-col">
+            <span class="stat-num">{{ gameStatsSummary?.totalPings ?? pings.length }}</span>
             <span class="stat-lbl">PINGS</span>
           </div>
           <div class="stat-col">
-            <span class="stat-num">{{ players.length }}</span>
-            <span class="stat-lbl">SPIELER</span>
+            <span class="stat-num">{{ gameStatsSummary?.misterXDistanceMeters || 0 }}m</span>
+            <span class="stat-lbl">FLUCHTWEG</span>
+          </div>
+          <div class="stat-col">
+            <span class="stat-num">{{ gameStatsSummary?.jokersUsed || 0 }}</span>
+            <span class="stat-lbl">JOKER</span>
+          </div>
+          <div class="stat-col">
+            <span class="stat-num">{{ gameStatsSummary?.transitUsed || 0 }}</span>
+            <span class="stat-lbl">&Ouml;V-TICKETS</span>
           </div>
           <div class="stat-col">
             <span class="stat-num">{{ settings.radiusMeters }}m</span>
-            <span class="stat-lbl">RADIUS</span>
+            <span class="stat-lbl">END-ZONE</span>
           </div>
         </div>
 
-        <div class="modal-actions" *ngIf="isHost">
-          <button class="mx-btn btn-primary btn-full" (click)="restartGame()">
-            <span>Zurück in die Lobby</span>
+        <div class="modal-actions">
+          <button
+            class="mx-btn btn-secondary btn-full"
+            *ngIf="misterXTrail.length >= 2"
+            (click)="toggleReplayOnMap()"
+          >
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
+              <line x1="8" y1="2" x2="8" y2="18" />
+              <line x1="16" y1="6" x2="16" y2="22" />
+            </svg>
+            <span>Fluchtweg-Replay auf Karte ansehen</span>
+          </button>
+
+          <button class="mx-btn btn-primary btn-full" *ngIf="isHost" (click)="restartGame()">
+            <span>Zur&uuml;ck in die Lobby</span>
           </button>
         </div>
-        <p *ngIf="!isHost" class="wait-host-text">Warte auf den Host für die nächste Runde...</p>
+        <p *ngIf="!isHost" class="wait-host-text">Warte auf den Host f&uuml;r die n&auml;chste Runde...</p>
       </div>
+    </div>
+
+    <!-- FLOATING REPLAY EXIT BAR -->
+    <div class="replay-floating-bar" *ngIf="(gameStatus === 'CAUGHT' || gameStatus === 'ESCAPED') && viewingReplayMap">
+      <div class="replay-bar-info">
+        <strong>FLUCHTWEG-REPLAY</strong>
+        <span>{{ misterXTrail.length }} GPS-Punkte &middot; {{ gameStatsSummary?.misterXDistanceMeters || 0 }}m Strecke</span>
+      </div>
+      <button type="button" class="mx-btn btn-primary" (click)="toggleReplayOnMap()">
+        <span>Statistik &amp; Men&uuml;</span>
+      </button>
     </div>
 
   </div>

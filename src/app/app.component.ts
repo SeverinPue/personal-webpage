@@ -14,5 +14,9 @@ export class AppComponent implements OnInit {
     if (el) {
       el.textContent = BUILD_INFO.displayFull;
     }
+
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    }
   }
 }

@@ -14,6 +14,24 @@ export interface JokerDrop {
   spawnedAt: number;
 }
 
+export type DetectiveGadgetType = 'SCAN' | 'SPEED_PING';
+
+export interface DetectiveGadgetDrop {
+  id: string;
+  type: DetectiveGadgetType;
+  lat: number;
+  lng: number;
+  spawnedAt: number;
+}
+
+export interface RadioMessageRecord {
+  id: string;
+  senderId: string;
+  senderName: string;
+  text: string;
+  timestamp: number;
+}
+
 export type TacticalTool =
   | 'NONE'
   | 'GOING'
@@ -50,13 +68,17 @@ export interface TacticalAnnotation {
 }
 
 export interface TacticalEventMessage {
-  action: 'ADD' | 'REMOVE' | 'CLEAR_ALL' | 'REQUEST_SYNC' | 'SYNC';
+  action: 'ADD' | 'REMOVE' | 'CLEAR_ALL' | 'REQUEST_SYNC' | 'SYNC' | 'RADIO' | 'GADGET_SYNC' | 'GADGET_COLLECT';
   senderId: string;
   senderName: string;
   timestamp: number;
   annotation?: TacticalAnnotation;
   annotationId?: string;
   annotations?: TacticalAnnotation[];
+  radioText?: string;
+  radioId?: string;
+  gadgetDrops?: DetectiveGadgetDrop[];
+  gadgetDropId?: string;
 }
 
 export interface Player {
@@ -82,6 +104,10 @@ export interface GameSettings {
   gameDurationMinutes: number; // 0 = unlimited until caught
   jokersEnabled?: boolean; // default true
   isTestLobby?: boolean; // true only when created as Test-Lobby (enables GPS simulator)
+  shrinkingZoneEnabled?: boolean; // shrinks zone radius on pings after ping #2
+  pingMode?: 'EXACT' | 'SECTOR'; // SECTOR alternates exact & approximate sector pings
+  transitTicketsMax?: number; // 0 = foot only; >0 = allowed public transit uses
+  detectiveGadgetsEnabled?: boolean; // default true
 }
 
 export interface PingRecord {
@@ -92,10 +118,35 @@ export interface PingRecord {
   accuracy?: number;
   address?: string;
   suppressed?: boolean;
+  sectorRadiusMeters?: number;
+  zoneRadiusMeters?: number;
+}
+
+export interface GameStatsSummary {
+  durationSeconds: number;
+  totalPings: number;
+  misterXDistanceMeters: number;
+  jokersUsed: number;
+  transitUsed: number;
+  misterXTrail: [number, number][];
 }
 
 export interface GameEventMessage {
-  type: 'JOIN' | 'LEAVE' | 'SYNC_STATE' | 'SETTINGS' | 'START_GAME' | 'POS' | 'PING' | 'CATCH' | 'END_GAME' | 'MESSAGE' | 'REQUEST_SYNC' | 'JOKER_ACTIVATE';
+  type:
+    | 'JOIN'
+    | 'LEAVE'
+    | 'SYNC_STATE'
+    | 'SETTINGS'
+    | 'START_GAME'
+    | 'POS'
+    | 'PING'
+    | 'CATCH'
+    | 'END_GAME'
+    | 'MESSAGE'
+    | 'REQUEST_SYNC'
+    | 'JOKER_ACTIVATE'
+    | 'TRANSIT_USED'
+    | 'GADGET_BOOST';
   senderId: string;
   senderName: string;
   timestamp: number;
