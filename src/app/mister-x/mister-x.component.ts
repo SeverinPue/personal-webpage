@@ -110,7 +110,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     centerLat: 47.3769, // Default Zurich or user GPS
     centerLng: 8.5417,
     radiusMeters: 800,
-    pingIntervalSeconds: 600, // 10 Minutes default
+    pingIntervalSeconds: 180, // 3 Minutes default
     catchRadiusMeters: 10,
     misterXPlayerId: '',
     gameDurationMinutes: 45,
@@ -121,7 +121,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   // Ping tracking
   public pings: PingRecord[] = [];
   public lastPing: PingRecord | null = null;
-  public nextPingInSeconds = 600;
+  public nextPingInSeconds = 180;
   private pingTimerInterval: any = null;
   public nextPingTimestamp = 0;
 
@@ -165,13 +165,14 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   public connectionError = '';
   public connecting = false;
 
-  // Mister X Joker System (collectible map drops + 250m walking bonus)
-  public readonly MAX_JOKER_INVENTORY = 5;
+  // Mister X Joker System (rare collectible map drops + 600m walking bonus)
+  public readonly MAX_JOKER_INVENTORY = 3;
   public readonly JOKER_COLLECT_RADIUS_METERS = 28;
-  public readonly JOKER_DISTANCE_STEP_METERS = 250;
-  public readonly JOKER_DROP_TARGET_COUNT = 6;
+  public readonly JOKER_DISTANCE_STEP_METERS = 600;
+  public readonly JOKER_DROP_TARGET_COUNT = 2;
+  public readonly JOKER_DROP_RESPAWN_MS = 120000;
   public readonly JAMMER_DURATION_SECONDS = 45;
-  public readonly DELAY_BONUS_SECONDS = 180;
+  public readonly DELAY_BONUS_SECONDS = 60;
 
   public jokerInventory: Record<JokerType, number> = {
     BLACKOUT: 0,
@@ -417,11 +418,6 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.isHost = true;
     this.simulationMode = false;
     this.settings.isTestLobby = isTestLobby;
-    if (isTestLobby && this.settings.pingIntervalSeconds > 300) {
-      this.settings.pingIntervalSeconds = 180;
-    } else if (!isTestLobby && this.settings.pingIntervalSeconds < 300) {
-      this.settings.pingIntervalSeconds = 600;
-    }
     this.joinRoomInternal();
   }
 
@@ -3066,9 +3062,9 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
       case 'DELAY':
         return {
           type,
-          title: '+3 Min Aufschub',
-          shortTag: '+3m',
-          desc: 'Verzögert den nächsten Ping um +3 Min.',
+          title: '+60s Aufschub',
+          shortTag: '+60',
+          desc: 'Verzögert den nächsten Ping um +60s.',
           accent: '#06b6d4',
           svg: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>`
         };
@@ -3128,12 +3124,13 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     this.clearJokerDropMarkers();
     this.jokerDrops = [];
 
-    // Guarantee one of each joker type initially, plus 2 random drops
-    const seedTypes: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
-    const allTypes: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
-    while (seedTypes.length < this.JOKER_DROP_TARGET_COUNT) {
-      seedTypes.push(allTypes[Math.floor(Math.random() * allTypes.length)]);
+    // Shuffle all 4 types and spawn only JOKER_DROP_TARGET_COUNT (2) rare drops on the map
+    const pool: JokerType[] = ['BLACKOUT', 'DECOY', 'JAMMER', 'DELAY'];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
     }
+    const seedTypes = pool.slice(0, this.JOKER_DROP_TARGET_COUNT);
 
     seedTypes.forEach(type => this.spawnSingleJokerDrop(type, false));
     this.renderJokerDrops();
@@ -3267,7 +3264,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
               this.spawnSingleJokerDrop(undefined, true);
               this.saveJokerState();
             }
-          }, 25000);
+          }, this.JOKER_DROP_RESPAWN_MS);
           this.jokerRespawnTimers.push(respawnTimer);
         }
       } else {
@@ -3276,7 +3273,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     }
     this.jokerDrops = remainingDrops;
 
-    // 2. Track walking distance toward 250m random Joker bonus
+    // 2. Track walking distance toward 600m random Joker bonus
     if (this.lastJokerTrackLat === null || this.lastJokerTrackLng === null) {
       this.lastJokerTrackLat = lat;
       this.lastJokerTrackLng = lng;
@@ -3298,9 +3295,9 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
             this.jokerInventory[reward]++;
             const meta = this.getJokerMeta(reward);
             this.audio.playJokerCollectSound();
-            this.showToast(`250m Lauf-Bonus: Joker „${meta.title}“ erhalten!`);
+            this.showToast(`${this.JOKER_DISTANCE_STEP_METERS}m Lauf-Bonus: Joker „${meta.title}“ erhalten!`);
           } else {
-            this.showToast(`250m erreicht — Joker-Inventar ist voll (${this.MAX_JOKER_INVENTORY}/${this.MAX_JOKER_INVENTORY}).`);
+            this.showToast(`${this.JOKER_DISTANCE_STEP_METERS}m erreicht — Joker-Inventar ist voll (${this.MAX_JOKER_INVENTORY}/${this.MAX_JOKER_INVENTORY}).`);
           }
         }
       }
@@ -3314,7 +3311,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
   public useJoker(type: JokerType) {
     if (this.gameStatus !== 'PLAYING' || this.myRole !== 'MISTER_X' || this.settings.jokersEnabled === false) return;
     if (this.jokerInventory[type] <= 0) {
-      this.showToast('Kein Joker dieses Typs im Inventar — sammle Drops oder laufe 250m!');
+      this.showToast(`Kein Joker dieses Typs im Inventar — sammle Drops oder laufe ${this.JOKER_DISTANCE_STEP_METERS}m!`);
       return;
     }
 
@@ -3354,7 +3351,7 @@ export class MisterXComponent implements OnInit, AfterViewInit, OnDestroy {
     });
 
     this.audio.playJokerActivateSound();
-    this.showToast(`Zeit-Aufschub aktiv: Nächster Ping +${Math.round(this.DELAY_BONUS_SECONDS / 60)} Min. verzögert!`);
+    this.showToast(`Zeit-Aufschub aktiv: Nächster Ping +${this.DELAY_BONUS_SECONDS}s verzögert!`);
   }
 
   private activateBlackoutJoker() {

@@ -325,12 +325,10 @@
                 <strong>{{ settings.pingIntervalSeconds / 60 }} Min.</strong>
               </div>
               <div class="preset-buttons">
-                <button *ngIf="settings.isTestLobby" [class.active]="settings.pingIntervalSeconds === 60" (click)="updatePingInterval(60)">1 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 60" (click)="updatePingInterval(60)">1 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 120" (click)="updatePingInterval(120)">2 Min</button>
+                <button [class.active]="settings.pingIntervalSeconds === 180" (click)="updatePingInterval(180)">3 Min</button>
                 <button [class.active]="settings.pingIntervalSeconds === 300" (click)="updatePingInterval(300)">5 Min</button>
-                <button [class.active]="settings.pingIntervalSeconds === 600" (click)="updatePingInterval(600)">10 Min</button>
-                <button [class.active]="settings.pingIntervalSeconds === 900" (click)="updatePingInterval(900)">15 Min</button>
-                <button [class.active]="settings.pingIntervalSeconds === 1200" (click)="updatePingInterval(1200)">20 Min</button>
-                <button [class.active]="settings.pingIntervalSeconds === 1800" (click)="updatePingInterval(1800)">30 Min</button>
               </div>
             </div>
 
@@ -349,7 +347,7 @@
             <!-- Mister X Jokers Toggle -->
             <div class="setting-item">
               <div class="setting-label-row">
-                <span>Mister-X Joker (Drops &amp; 250m)</span>
+                <span>Mister-X Joker (Drops &amp; 600m)</span>
                 <strong>{{ settings.jokersEnabled !== false ? 'Aktiviert' : 'Deaktiviert' }}</strong>
               </div>
               <div class="preset-buttons">
@@ -811,7 +809,7 @@
         </div>
 
         <p class="joker-dock-tip">
-          Sammle goldene Drops auf der Karte (ca. 28m) oder laufe 250m für neue Joker.
+          Sammle goldene Drops auf der Karte (ca. 28m) oder laufe {{ JOKER_DISTANCE_STEP_METERS }}m für neue Joker.
         </p>
       </div>
 
@@ -1039,7 +1037,7 @@
             <span class="misterx-hint" *ngIf="armedPingJoker === 'BLACKOUT'">Blackout scharf — nächster Ping fällt aus.</span>
             <span class="misterx-hint" *ngIf="armedPingJoker === 'DECOY'">Phantom-Ping scharf — Köder wird gesendet.</span>
             <span class="misterx-hint" *ngIf="!armedPingJoker">
-              {{ nextPingInSeconds <= 15 ? 'Standort wird in Kürze übermittelt.' : 'Sammle Drops oder laufe 250m für Joker.' }}
+              {{ nextPingInSeconds <= 15 ? 'Standort wird in Kürze übermittelt.' : 'Sammle Drops oder laufe ' + JOKER_DISTANCE_STEP_METERS + 'm für Joker.' }}
             </span>
           </div>
         </ng-container>
@@ -1221,7 +1219,7 @@
             </div>
             <div class="briefing-text">
               <strong>Joker verdienen &amp; nutzen</strong>
-              <span>Sammle goldene Drops auf der Karte oder laufe 250m f&uuml;r Blackout, Phantom-Ping, St&ouml;rsender &amp; Aufschub.</span>
+              <span>Sammle goldene Drops auf der Karte oder laufe {{ JOKER_DISTANCE_STEP_METERS }}m f&uuml;r Blackout, Phantom-Ping, St&ouml;rsender &amp; Aufschub.</span>
             </div>
           </div>
 

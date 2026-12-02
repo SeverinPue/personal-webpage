@@ -76,7 +76,7 @@ export interface GameSettings {
   centerLat: number;
   centerLng: number;
   radiusMeters: number;
-  pingIntervalSeconds: number; // e.g. 600 (10 min)
+  pingIntervalSeconds: number; // e.g. 180 (3 min)
   catchRadiusMeters: number; // e.g. 10m
   misterXPlayerId?: string; // empty means random
   gameDurationMinutes: number; // 0 = unlimited until caught
